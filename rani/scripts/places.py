@@ -7,7 +7,7 @@ import core
 
 FREE = re.compile(r"(?:projects/[^/]+/memory|agent-memory|plans)(?:/.*)?", re.S)  # inside a Claude folder
 SETTINGS = re.compile(r"(?:^|/)\.claude/settings(?:\.local)?\.json$")  # a project's settings can turn hooks off
-GIT = re.compile(r"(?:^|/)\.git/(?:config|config\.worktree|commondir|gitdir|hooks(?:/.*)?|(?:modules|worktrees)/.*(?:config|config\.worktree|commondir|gitdir|hooks/.*))$", re.S)  # where a push goes, and what runs with it
+GIT = re.compile(r"(?:^|/)\.git/(?:config|config\.worktree|commondir|gitdir|packed-refs|refs/remotes(?:/.*)?|reftable(?:/.*)?|hooks(?:/.*)?|(?:modules|worktrees)/.*(?:config|config\.worktree|commondir|gitdir|hooks/.*))$", re.S)  # where a push goes, and what runs with it
 NAMED = re.compile(r"(?i)\.claude\b(?!/+worktrees)|\bCLAUDE_CONFIG_DIR\b|\bherdr-app/|\bLaunchAgents\b")
 # Code (python -c, node -e, ...) that changes files.
 CHANGES = re.compile(r"""\bopen\s*\([^)]*,\s*(?:mode\s*=\s*)?["'][rbt]*[wax+]|(?<!stdout)(?<!stderr)\.write\s*\(|write_(?:text|bytes)|\b(?:unlink|rename|renames|rmtree|removedirs|rmdir|symlink|link|symlink_to|chmod|copy2?|copyfile|copytree|move|truncate|touch|mkdir|makedirs)(?:Sync)?\s*\(|\bos\.(?:remove|replace)\s*\(|\.replace\s*\(\s*(?:os|Path|pathlib)\b|\bdump\s*\(|(?:write|append|rm|cp|copy)(?:File)?(?:Sync)?\s*\(|\b(?:File|IO|FileUtils)\.(?:write|open|delete|rename|unlink|cp|mv|rm|ln|install)\w*|createWriteStream
@@ -116,18 +116,27 @@ def after(args, *names):
     return out
 
 
+def repo_parts(targets):
+    """What putting something in these folders, or in their place, would bring along if one is a repo's .git: its settings."""
+    return [x.rstrip("/") + "/config" for x in targets]
+
+
 def written(name, args, isdir=lambda p: False):
     """(words that name what this program changes, whether it reaches inside folders)."""
     name = name.lower(); name = name[1:] if name in ("gcp", "gmv", "grm", "gln", "gtee", "gsed", "gtouch", "gchmod", "gtar", "gdd", "ginstall", "gsort", "gmkdir", "gtruncate") else name
     words = [y for x in operands(args, VALUED.get(name, ())) for y in braces(x)]
     if name in ("chmod", "chown", "chgrp", "chflags") and not any(x.startswith("--reference") for x in args): words = words[1:]  # the first one is the mode or owner
-    if name in ALL: return words + (after(args, "-t", "--target-directory") if name in ("mv", "ln") else []), name in WHOLE
-    if name in LAST:
-        to, sources = after(args, "-t", "--target-directory") if name in ("cp", "install") else [], words
-        if not to: to, sources = words[-1:] if len(words) > 1 else [], words[:-1]
+    if name in ALL and name not in ("mv", "ln"): return words, name in WHOLE
+    if name in LAST or name in ("mv", "ln"):
+        to, sources = after(args, "-t", "--target-directory") if name in ("cp", "install", "mv", "ln") else [], words
+        if to: sources = [x for x in words if x not in to]
+        elif len(words) > 1: to, sources = words[-1:], words[:-1]
+        elif name == "ln": to = ["./"]
         if name == "rsync" and any(x.startswith("--remove-source") for x in args): to = to + sources
         # Into a folder: what changes is the file or folder with the source's name.
-        return to + [f"{t.rstrip('/')}/{os.path.basename(s.rstrip('/'))}" for t in to for s in sources if isdir(t) and not s.endswith("/.")], any(x.startswith("--del") for x in args)
+        inner = [f"{t.rstrip('/')}/{os.path.basename(s.rstrip('/'))}" for t in to for s in sources if not s.endswith("/.") and (isdir(t) or t.endswith("/") or os.path.basename(t) in (".claude", ".git"))]
+        if name in ("mv", "ln"): return words + [x for x in to if x != "./"] + inner + repo_parts(to + inner), True
+        return to + inner + repo_parts(to + inner), any(x.startswith("--del") for x in args)
     if name in ("sed", "perl", "ruby"):
         if not any(IN_PLACE.match(x) for x in args): return [m for x in args if name == "sed" for m in re.findall(r"(?:^|[;/}\d$\s])w\s*([~/.\w][^;\n]*)", x)], False
         script = any(re.match(r"-[A-Za-z0-9]*[ef]", x) or x.startswith(("--expression", "--file")) for x in args)
@@ -138,10 +147,14 @@ def written(name, args, isdir=lambda p: False):
     if name == "wget": return after(args, "-O", "--output-document", "-P", "--directory-prefix", "-o", "--output-file") or ["."], False
     if name in ("tar", "bsdtar"):
         mode = next((x for i, x in enumerate(args) if re.match(r"-[A-Za-z]*[xcru]" if i else r"-?[A-Za-z]*[xcru]", x)), "--create" if "--create" in args else "")
-        if "--extract" in args or "x" in mode: return after([x for x in args if x != mode or "C" in x], "-C", "--directory", "--cd") or ["."], False
+        if "--extract" in args or "x" in mode:
+            to = after([x for x in args if x != mode or "C" in x], "-C", "--directory", "--cd") or ["."]
+            return to + repo_parts(to), False
         if not mode: return [], False
         return after(args if mode.startswith("-") else ["-" + mode, *args[1:]], "-f", "--file"), False
-    if name == "unzip": return ([] if any(re.match(r"-[A-Za-z]*[lptvz]", x) for x in args) else after(args, "-d") or ["."]), False
+    if name == "unzip":
+        to = [] if any(re.match(r"-[A-Za-z]*[lptvz]", x) for x in args) else after(args, "-d") or ["."]
+        return to + repo_parts(to), False
     if name in ("awk", "gawk", "mawk", "nawk"): return awk_writes(args), False
     if name in OUTPUTS: return operands(args, {"-c", "-l", "-s", "-f", "-w", "-g", "-o", "-n"} if name == "xxd" else {"-f", "-s", "-w"})[OUTPUTS[name]:], False
     if name in ("tree", "scc", "cloc", "less", "more"): return after(args, "-o", "--output", "--out", "--log-file", "--LOG-FILE") + (after(args, "-O") if name == "less" else []), False

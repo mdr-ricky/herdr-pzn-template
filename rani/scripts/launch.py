@@ -9,7 +9,8 @@ WRITES = re.compile(r"""\bdata\s*=|\bmethod["']?\s*[:=]\s*["'](?!GET|HEAD|OPTION
 
 # Programs worth a look when another program is told to run them.
 OUTBOUND = {"git", "gh", "glab", "npm", "pnpm", "yarn", "npx", "ssh", "scp", "sftp", "rsync", "rclone", "curl", "wget", "mattermost", "docker", "podman", "twine", "cargo", "sendmail", "sh", "bash", "zsh", "rails", "rake", "prisma",
-            "kubectl", "helm", "terraform", "tofu", "pulumi", "aws", "gcloud", "vercel", "netlify", "wrangler", "firebase", "flyctl", "railway", "heroku", "supabase", "doctl", "ansible-playbook", "kamal"}
+            "kubectl", "helm", "terraform", "tofu", "pulumi", "aws", "gcloud", "vercel", "netlify", "wrangler", "firebase", "flyctl", "railway", "heroku", "supabase", "doctl", "ansible-playbook", "kamal",
+            "hc", "herdr-app", "claude", "codex", "droid", "agy"}
 INSTALLERS = {"brew", "apt", "apt-get", "yum", "dnf", "apk", "pacman", "port", "pip", "pip3", "pipx", "conda", "asdf", "snap", "nix-env", "choco", "winget"}
 RUNNERS = {"uv": "run", "poetry": "run", "pipenv": "run", "pdm": "run", "rye": "run", "hatch": "run", "conda": "run", "bundle": "exec"}
 PROSE = {"-m", "--message", "--title", "--body", "--description", "--text", "-t", "--comment", "--notes", "--subject", "--name"}
@@ -90,8 +91,19 @@ def requests(text, local, known_only):
         if own and own[0].startswith("{"): own = arguments(own[0])  # axios({url: ...})
         named = [re.sub(r"""^["']?url["']?\s*[=:]\s*""", "", x) for x in own if re.match(r"""(?:url|"url"|'url')\s*[=:](?!=)""", x)]
         plain = [x for x in own if not re.match(r"""(?:\w+|"\w+"|'\w+')\s*[=:](?!=)""", x)][m[0].rstrip().endswith(".request"):]
-        word = (plain[:1] or named[:1] or [""])[0]
-        text_of = re.match(r"""[frb]?["'`]([^"'`]*)""", word) or re.fullmatch(r"[A-Za-z_]\w*", word) and re.search(rf"""\b{word}\s*=\s*[frb]?["'`]([^"'`]*)""", text)
-        url = text_of[1] if text_of and (mail or re.match(r"(?i)https?://", text_of[1])) else None
-        if url and (not local.match(url) or "@" in url) or not url and not known_only: return True
+        for word in [*plain[:1], *named] or [""]:  # which one wins differs per library, so each has to be fine
+            found = addresses(word, text, mail)
+            if any(x and (not local.match(x) or "@" in x) for x in found) or not known_only and (not found or None in found): return True
     return False
+
+
+def addresses(word, text, mail):
+    """The addresses that one argument may stand for: written there, or given to the variable it names. None for a part that can't be read."""
+    places = [word]
+    if re.fullmatch(r"[A-Za-z_]\w*", word): places = [next(iter(arguments("(" + m[1] + ")")), "") for m in re.finditer(rf"""(?<![\w.]){word}\s*=(?!=)\s*([^\n;]*)""", text)]
+    out = []
+    for x in places:
+        texts = [next(y for y in m.groups() if y is not None) for m in re.finditer(r"""\"([^"\n]*)\"|'([^'\n]*)'|`([^`]*)`""", x)]
+        texts = texts[:1] if mail else [y for y in texts if re.match(r"(?i)https?://", y)]
+        out += texts if texts and re.match(r"""[frbu]{0,2}["'`]""", x) else [*texts, None]
+    return out

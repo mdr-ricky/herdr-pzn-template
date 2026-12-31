@@ -65,7 +65,7 @@ This checks the programs, installed files, config, guard, logins, and Herdr, the
 | Kanban | Queued, in progress, needs answer, done, plus session history |
 | Summary | Cost, items, permission prompts, and inbox per day |
 
-The PR screen shows CI, conflict, and review status from GitHub and GitLab. The NEEDS FIX filter holds your PRs with failed CI, a conflict, or requested changes. The ASK RANI TO FIX IT button sends Rani a message with the names of the failed checks; it pushes nothing. A "?" means the status is not known yet, not that it passed.
+The PR screen shows CI, conflict, and review status from GitHub and GitLab. The NEEDS FIX filter holds your PRs with failed CI, a conflict, or requested changes. The ASK RANI TO FIX IT button sends Rani a message with the problem; Rani looks up the names of the failed checks. It pushes nothing. A "?" means the status is not known yet, not that it passed.
 
 Each worker is its own agent session in its own git worktree (`<repo>/.claude/worktrees/<item>`, branch `feature/<item>`).
 
@@ -223,6 +223,7 @@ python3 -I ~/rani/scripts/notify.py disable
 - The installer needs no sudo, downloads nothing, and backs up files it overwrites. `--dry-run` shows everything first.
 - The board only reads from GitHub, GitLab, Mattermost, and Slack. The Slack token is read through `token_command` on every run and is not stored.
 - Outbound actions by Rani and the workers are held by the [guard](#outbound-action-guard).
+- The board sends Rani only your own words, the item's id, and the command that shows it. Titles, requests, options, names and check names written by others stay out of the chat, so they can't pose as you; Rani reads them as a command's output, marked as data. When you pick an option, only its number is sent.
 - Messages, issues, and PRs you forward to Rani are also sent to your AI model provider. Check your company's rules.
 - All board data is stored locally in `~/rani/data/`. Rani's folders are readable only by you.
 - Pictures in issues, PRs and messages are shown as links, so opening an item loads nothing from other sites.
@@ -242,18 +243,18 @@ Before Rani or a worker runs a shell command or an MCP tool, a hook (`~/rani/scr
 - any of these started by another program (`xcrun`, `uv run`, `docker exec`, `tmux`), a shell script or a package script
 - MCP tools that aren't read tools, except servers in `local_mcp`
 - changes to what decides the rules: Rani's folders, `~/.claude*`, a project's `.claude/settings.json`, Herdr's folder (`~/.config/herdr-app`) and LaunchAgents, whether through a file tool (Edit, Write, NotebookEdit), a local MCP tool, a shell command or a script; `claude config set`, `claude mcp add` and the like; and running this template's `install.py`
-- typing into other terminals or starting programs there (`hc send`, `hc keys`, `herdr-app do tab.new` with a command), a worker of another agent than Claude (`worker.py start --agent`), and choosing the program an adapter runs (`adapter.py enable --set command=...`)
+- typing into other terminals or starting programs there (`hc send`, `hc keys`, `herdr-app do tab.new` with a command), starting another agent from a session (`claude -p`, `codex exec`), a worker of another agent than Claude (`worker.py start --agent`), and choosing the program an adapter runs (`adapter.py enable --set command=...`)
 - messages to Rani in your name (`inbox.py send`, `forge.py send`, `tracker.py send`, `inbox.py capture`); only the board needs those
-- changes to where git pushes: remotes, `.git/config`, hooks, and `~/.gitconfig`
+- changes to where git pushes: remotes, `.git/config`, hooks, a whole `.git` folder put in place, `~/.gitconfig`, and what git remembers of the server (`refs/remotes`)
 - giving a session a worker's identity (`worker.py relink`), changing profiles, and starting a worker on a repo that seems to belong to another profile
 
 A program the guard doesn't know is asked about when it is given a path there, because it might change it. Reading with common tools (`cat`, `grep`, `jq`, `diff`, `ls` and so on) is never held, and neither is writing Claude's memory (`projects/*/memory`), its plans, Rani's reports (`~/rani/data/reports/`), or files in a worker's own worktree. Rani's scripts change their own data without a question.
 
 When a profile names a GitHub account, the guard also checks the real login before any `gh` command, asks if it is wrong or can't be checked, and names the account in its question.
 
-There are two exceptions for workers: a normal push to their own branch from their own worktree (unless `origin` points elsewhere than when the worker started, or the push changes `.github/workflows`), and uploading evidence images from that worktree to their own GitLab project. Others only see such an image once an MR or comment links to it, which is still asked about, but the guard doesn't check what the image shows, only that the file is one whole picture. Force pushes, branch deletion, and pushes to other branches are still held. If the hook fails to run, the action is refused.
+There are two exceptions for workers: a normal push to their own branch from their own worktree (unless `origin` points elsewhere than when the worker started, or the push changes `.github/workflows` or that can't be checked), and uploading evidence images from that worktree to their own GitLab project. Others only see such an image once an MR or comment links to it, which is still asked about, but the guard doesn't check what the image shows, only that the file is one whole picture. Force pushes, branch deletion, and pushes to other branches are still held. If the hook fails to run, the action is refused.
 
-**Its limits.** This is a fence for agents that make mistakes, not a sandbox. It doesn't catch programs that hide what they do (a script is read before it runs, but not what it imports, nor an address it builds itself), clicks in a browser, other agents started from inside a session, or Claude sessions you open yourself outside the template. The GitHub check happens just before the command runs or before you approve it, so a login that disappears after that moment is not noticed, and `gh` inside a script is only checked for changes, not for its account. For important branches, keep branch protection on in GitHub or GitLab.
+**Its limits.** This is a fence for agents that make mistakes, not a sandbox. It doesn't catch programs that hide what they do (a script is read before it runs, but not what it imports, nor an address it builds itself), clicks in a browser, what another agent does once you allowed it to start, a workflow file written by a program in the same command as the commit and the push, or Claude sessions you open yourself outside the template. The GitHub check happens just before the command runs or before you approve it, so a login that disappears after that moment is not noticed, and `gh` inside a script is only checked for changes, not for its account. For important branches, keep branch protection on in GitHub or GitLab.
 
 ## Update or remove
 

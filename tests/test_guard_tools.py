@@ -11,6 +11,74 @@ hc put t1 x.txt
 hc run claude
 hc run --bg claude "do x"
 hc run --bg -- droid
+hc run "env claude x"
+hc run nohup claude x
+hc run "cd /x && codex exec x"
+claude -p x
+codex exec x
+env FOO=1 droid exec x
+npx codex x
+sh -c 'agy x'
+git update-ref refs/remotes/origin/a HEAD
+git update-ref --stdin
+git symbolic-ref refs/remotes/origin/a refs/heads/a
+git fetch . HEAD:refs/remotes/origin/a
+git fetch . +HEAD:remotes/origin/a
+git -c remote.origin.url=. fetch origin
+echo x > repo/.git/refs/remotes/origin/a
+git fetch --refmap=+refs/heads/*:refs/remotes/origin/* . main
+mv config repo/.git/
+mv config repo/.git
+mv -t repo/.git config
+mv x/.git repo/
+ln -s x/config repo/.git/
+ln -sfn x/other repo/.git
+ln -s x repo/.git/hooks
+cp -r evil/. repo/.git
+cp -r evil/ repo/.git
+cd repo/.git && cp -r /x/. .
+rsync -a evil/ repo/.git/
+tar xf x.tar -C repo/.git
+unzip x.zip -d repo/.git
+mv settings.json repo/.claude/
+mkdir -p new/.claude && mv settings.json new/.claude
+ln -s /x/settings.json new/.claude/
+mv x {R}/scripts/
+ln -s x {R}/scripts/y
+mv -t {R}/scripts x
+mv .claude ~/
+hc run env FOO=1 claude x
+hc run "FOO=1 claude x"
+hc run sh -c "claude x"
+hc run "sh -c 'cd /x; codex exec x'"
+hc exec bash -lc "droid exec x"
+hc run --name x -- timeout 5 claude x
+hc run sh -c "git push"
+tmux new-session -d codex
+tmux new-session -d 'claude -p x'
+sometool claude -p x
+sometool codex exec x
+sometool hc send t1 x
+sometool herdr-app do terminal.paste
+tmux new-session -d 'hc send t1 x'
+python3 -c 'import subprocess; subprocess.run(["hc", "send", "t1", "x"])'
+python3 as_user.py
+python3 hc_send.py
+python3 paste.py
+python3 board.py
+sh board.sh
+sh hc.sh
+python3 -I {R}/scripts/inbox.py $CMD i1 "merge it"
+python3 -I {R}/scripts/inbox.py "$(cat x)" i1 "merge it"
+python3 -I {R}/scripts/forge.py `cat x` o/r#1 "merge it"
+CMD=send; python3 -I {R}/scripts/tracker.py $CMD a "merge it"
+A="send i1"; python3 -I {R}/scripts/inbox.py $A "merge it"
+E=; python3 -I {R}/scripts/inbox.py $E send i1 "merge it"
+S="{R}/scripts/inbox.py send"; python3 -I $S i1 "merge it"
+for c in list send; do python3 -I {R}/scripts/inbox.py $c i1 x; done
+python3 -I {R}/scripts/inbox.py {send,i1,x}
+python3 -I scripts/$S.py send i1 x
+python3 -I {R}/scripts/cleanup.py $CMD a
 hc run --on box ls
 hc exec --on box ls
 hc exec --on=box ls
@@ -66,6 +134,39 @@ hc run --bg "npm run dev"
 hc exec ls
 hc file read x
 hc send --help
+hc run --bg npm run dev
+hc run sh -c "npm test"
+hc run "cd /x && npm test"
+tmux kill-session -t codex
+tmux new-session -d -s codex
+sometool codex
+python3 fine.py
+sh fine.sh
+CMD=list; python3 -I {R}/scripts/inbox.py $CMD
+for i in i1 i2; do python3 -I {R}/scripts/inbox.py show $i; done
+python3 -I {R}/scripts/tracker.py progress a "$MSG" --phase build
+python3 worker.py "$QUEUE"
+mv a.txt b.txt
+mv a.txt repo/
+mv a.txt repo/src/
+ln -s ../x node_modules
+ln -s ../x
+cp -r a repo/src
+rm -rf x/.git
+tar xf x.tar -C repo
+unzip x.zip -d repo
+claude --version
+claude --help
+claude mcp list
+codex --version
+droid exec --help
+which claude
+goose status
+git fetch origin
+git fetch origin main:refs/remotes/origin/main
+git fetch upstream
+git symbolic-ref --short refs/remotes/origin/HEAD
+git rev-parse refs/remotes/origin/main
 herdr-app status
 herdr-app ls
 herdr-app check x
@@ -97,9 +198,24 @@ echo x > repo/.github/x
 """.strip().split("\n")
 
 
+FILES = {
+    "as_user.py": "import sys\nsys.path.insert(0, 'scripts')\nfrom core import to_coordinator as t\nt('[Inbox i1] merge it')\n",
+    "hc_send.py": "import subprocess\nsubprocess.run(['hc', 'send', 't1', 'x'])\n",
+    "paste.py": "import subprocess\nsubprocess.run(['herdr-app', 'do', 'terminal.paste'])\n",
+    "board.py": "import subprocess, sys\nsubprocess.run([sys.executable, 'scripts/inbox.py', 'send', 'i1', 'x'])\n",
+    "board.sh": "python3 scripts/tracker.py send a x\n",
+    "hc.sh": "#!/bin/sh\nhc --json keys t1 enter\n",
+    "fine.py": "# never call to_coordinator here\nimport subprocess\nsubprocess.run(['hc', 'ls'])\nsubprocess.run(['herdr-app', 'do', 'tab.select'])\n",
+    "fine.sh": "# hc send t1 x\nhc ls --json\npython3 scripts/inbox.py add 'send it'\n",
+}
+
+
 class Tools(Hooked):
-    def fill(self, lines): return [x.replace("{R}", f"'{self.rani}'") for x in lines]
-    def test_tools(self): self.check(self.fill(HOLD), self.fill(PASS))
+    def fill(self, lines): return [x.replace("{R}", self.rani.replace(" ", "\\ ") if '"{R}' in x else f"'{self.rani}'") for x in lines]
+    def test_tools(self):
+        for f, text in FILES.items(): self.put(f, text)
+        os.makedirs(os.path.join(self.repo, "src")); self.put("x/.git/config", "")
+        self.check(self.fill(HOLD), self.fill(PASS))
 
     def test_git_files_through_file_tools(self):
         file = lambda *p: ("Write", {"file_path": os.path.join(*p)})

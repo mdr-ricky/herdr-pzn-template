@@ -23,6 +23,13 @@ python3 -c 'import requests; requests.post(u, headers={"Referer": "http://localh
 python3 -c 'import requests; requests.post("http://localhost:1@a.example/x")'
 python3 -c 'import requests; requests.request("POST", "https://a.example")'
 python3 -c 'import requests; requests.post(data="http://localhost/", url="https://a.example")'
+python3 -c 'import requests; requests.post("http://localhost/", url="https://a.example")'
+python3 -c 'import requests; requests.post(url="http://localhost/", **k, url="https://a.example")'
+python3 -c 'import requests; u = "http://localhost/"; u = "https://a.example"; requests.post(u)'
+python3 -c 'import requests; requests.post("http://localhost/" if x else "https://a.example")'
+python3 -c 'import requests; requests.post(url=u)'
+node -e 'axios({method: "POST", url: "http://localhost/", url: "https://a.example"})'
+python3 reassigned.py
 alembic -c x.ini upgrade head
 python3 -c 'import requests; requests.post("https://a.example", json={"url": "http://localhost/"})'
 python3 -c 'import requests; requests.post(u, json={"url": "http://localhost/"})'
@@ -111,6 +118,8 @@ python3 -c 'import requests; print(requests.get("https://a.example").text)'
 python3 -c 'import requests; requests.post("http://localhost:3000/a", json={})'
 python3 -c 'import requests; requests.request("POST", "http://localhost:3000")'
 python3 -c 'import requests; requests.post(url="http://localhost:3000", data="https://a.example")'
+python3 -c 'import requests; u = "http://localhost/"; requests.post(u)'
+python3 -c 'import requests; requests.post("http://localhost/?next=https", url="http://127.0.0.1/")'
 python3 -c 'import subprocess; subprocess.run(["git", "log"])'
 python3 -c 'd = {}; d.update(post=1); print("requests.post")'
 node -e 'fetch("https://a.example").then(r => r.text()).then(console.log)'
@@ -143,6 +152,7 @@ FILES = {
     "get.py": "import requests\nprint(requests.get('https://a.example').text)\n",
     "local.py": "import requests\nrequests.post('http://127.0.0.1:8000/x')\n",
     "nested.py": "import requests\nrequests.post('https://a.example', json={'url': 'http://localhost/'})\n",
+    "reassigned.py": "import requests\nURL = 'http://localhost/'\nif prod: URL = 'https://a.example'\nrequests.post(URL)\n",
     "vars.py": "import requests\nURL = 'x'\nrequests.post(URL)\n",
     "fetch.js": "await fetch('https://a.example/x', {\n  method: 'POST',\n  body: 'x' });\n",
     "child.js": "const { execSync } = require('child_process');\nexecSync(`gh pr merge 3`);\n",

@@ -22,7 +22,9 @@ OWN = {("cleanup.py", "remove"): "deletes a worker's worktree", ("worker.py", "r
        ("profile.py", "add"): "adds a profile", ("profile.py", "set"): "changes a profile's accounts or space", ("profile.py", "remove"): "removes a profile", ("profile.py", "folder"): "changes a profile's repo folders", ("profile.py", "memory"): "copies memory between Claude folders"}
 DANGER = re.compile(r"""\bworker(?:\.py)?\b[^\n;|&]{0,60}?\brelink\b|\bprofile\.py\b[^\n;|&]{0,60}?\b(?:add|set|remove|folder|memory)\b|\bgit\b[^\n;|&]{0,60}?\b(?:push|send-email)\b|\b(?:gh|glab)\b[^\n;|&]{0,60}?\b(?:create|merge|comment|note|close|reopen|edit|update|delete|approve|review|upload|retry)\b
     |\b(?:gh|glab)\s+api\b[^\n;|&]*?(?:\s-X|--method|\s-[fF]\b|field|--input|\bmutation\b)|application\s+"?(?:Messages|Mail)\b
-    |\b(?:npm|pnpm|yarn|bun|cargo)\b[^\n;|&]{0,30}?\bpublish\b|\b(?:docker|podman)\b[^\n;|&]{0,30}?\bpush\b|\bmattermost\b[^\n;|&]{0,40}?\b(?:send|reply|edit|react)\b""", re.X)
+    |\b(?:npm|pnpm|yarn|bun|cargo)\b[^\n;|&]{0,30}?\bpublish\b|\b(?:docker|podman)\b[^\n;|&]{0,30}?\bpush\b|\bmattermost\b[^\n;|&]{0,40}?\b(?:send|reply|edit|react)\b
+    |\bhc\s+(?:-\S+\s+)*(?:send|keys|put|connect)\b|\bherdr-app\s+do\s+(?:terminal\.(?:send_key|paste)|(?:space\.new|tab\.new|pane\.split|terminal\.open)\b[^\n;|&]*?(?:argv|task|machine|[$`]))
+    |\b(?:inbox|forge|tracker)\.py\s+(?:-\S+\s+)*send\b|\binbox\.py\s+(?:-\S+\s+)*capture\b""", re.X)
 READ = {"view", "list", "ls", "status", "diff", "checks", "watch", "download", "clone", "checkout", "search", "get", "trace", "lint", "show", "verify", "help", "log", "logs", "config", "field-list", "item-list", "develop-list"}
 FORGE_OK = {"gh": {"search", "browse", "status", "help", "version", "completion", "licenses", "ruleset", "event"},
             "glab": {"search", "help", "version", "completion", "check-update", "whatsnew", "changelog"}}
@@ -96,6 +98,20 @@ def env_words(rest):
 # These send a message that Rani reads as the user's own words. Only the board uses them.
 AS_USER = {"inbox.py": {"send", "capture"}, "forge.py": {"send"}, "tracker.py": {"send"}}
 AGENTS = {"claude", "droid", "agy", "codex", "gemini", "opencode", "aider", "cursor-agent", "amp", "pi", "goose", "qwen", "crush"}
+AGENT_ADMIN = {"mcp", "config", "plugin", "plugins", "auth", "login", "logout", "install", "update", "upgrade", "doctor", "models", "setup-token", "migrate-installer", "help", "status"}  # claude's own ones are judged in Guard.claude
+
+
+COPIES = {*AS_USER, "core.py", "name.py", "worker.py"}  # Rani's scripts that send messages
+
+
+def filled_in(words, known):
+    """The words with the variables set earlier in the command filled in, split as the shell does when they aren't quoted."""
+    out = []
+    for x in words:
+        m = re.fullmatch(r"\$(?:\{(\w+)\}|(\w+))", x)
+        if m and (m[1] or m[2]) in known: out += known[m[1] or m[2]].split()
+        else: out.append(re.sub(r"\$(?:\{(\w+)\}|(\w+))", lambda m: known.get(m[1] or m[2], m[0]), x))
+    return out
 
 
 def own_action(words):
@@ -105,7 +121,10 @@ def own_action(words):
         m = re.fullmatch(r"-[a-z]*m(.+)", x, re.I)
         if m or i and re.fullmatch(r"-[a-z]*m", words[i - 1], re.I): name = (m[1] if m else name).lower().split(".")[-1] + ".py"
         rest = words[i + 1:]
-        if name in AS_USER and set(options(rest)[:1]) & AS_USER[name] and not wants_help(rest): raise Ask("speaks to the coordinator in your name")
+        verbs = {y for z in options(rest)[:1] for y in places.braces(z)}
+        if (name in AS_USER or name in {f for f, _ in OWN} and "scripts/" in x) and any(re.search(r"[$`]", y) for y in verbs): raise Ask(f"what {name} does here is only known when it runs")
+        if re.search(r"[$`].*\.py$", name) and verbs & {"send", "capture"}: raise Ask("may speak to the coordinator in your name")
+        if name in AS_USER and verbs & AS_USER[name] and not wants_help(rest): raise Ask("speaks to the coordinator in your name")
         if name == "adapter.py" and options(rest)[:1] == ["enable"] and any(re.match(r"(?:--s\w*=)?\s*(?:(?:token_)?command\s*=|.*[$`])", y) for y in rest[1:]): raise Ask("chooses a program that an adapter runs on every refresh")
         if name == "worker.py" and rest[:1] == ["start"]:
             for i, y in enumerate(rest):
@@ -117,10 +136,22 @@ def own_action(words):
         if name == "worker.py" and any(y.startswith("--o") for y in rest): raise Ask("starts a worker on a repo of another profile or identity")
 
 
-def git_out(folder, *args):
+def git_try(folder, *args):
+    """What git says, or None when it failed or took too long."""
     try: r = subprocess.run(["git", "-C", folder, *args], capture_output=True, text=True, timeout=5)
-    except (OSError, subprocess.TimeoutExpired): return ""
-    return r.stdout.strip() if r.returncode == 0 else ""
+    except (OSError, subprocess.TimeoutExpired, ValueError): return None
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def git_out(folder, *args): return git_try(folder, *args) or ""
+
+
+WORKFLOWS = ":(top,icase).github/workflows"
+FLOW_PATH = re.compile(r"/\.github(?:/workflows(?:/.*)?)?$", re.S)
+UNPACKS = {"tar", "bsdtar", "unzip", "patch", "rsync", "ditto"}  # these can put many files in a folder
+STAGES = {"add", "stage", "commit", "rm", "mv"}
+MOVES = {"merge", "rebase", "reset", "checkout", "switch", "branch", "pull"}  # these can bring in commits that already exist
+REWRITES = {"am", "apply", "revert", "read-tree", "update-index", "commit-tree", "fast-import", "filter-branch", "replace", "update-ref"}
 
 
 def as_shell(text):
@@ -382,6 +413,8 @@ class Guard:
         self.cwd, self.worker, self.strict, self.depth, self.whole, self.bare, self.known, self.simple, self.vars = cwd, worker, strict, 0, "", False, None, False, {}
         # Where a relative path may lead: more than one folder when a `cd` may have failed, None when it can't be read. `self.cwd` is stricter and decides about pushes.
         self.at, self.stack, self.last, self.left, self.script, self.looked, self.maybe, self.stayed = [cwd], [], [cwd], [cwd], False, set(), False, []
+        # What this command did to the repo before (or, in a loop, after) a push: git's subcommands with their words, and whether it changed a workflow file.
+        self.did, self.flows = [], False
 
     def seen(self): return self.whole + "\n" + joined(self.whole)
 
@@ -400,10 +433,18 @@ class Guard:
             paths = places.resolve(x, at, self.vars)
             if paths is None and places.mentioned(self.seen()): raise Ask(f"may change Claude's settings or Rani's files ({x})")
             for p in paths or []:
+                self.flows |= bool(FLOW_PATH.search(places.fold(os.path.normpath(p))))
                 why = places.protected(p, self.own_tree(), whole)
                 if why: raise Ask(f"changes {why} ({os.path.basename(p.rstrip('/'))})")
 
     def paths(self, word): return [p for d in self.at for p in places.resolve(word, d, self.vars) or []]
+
+    def over_flows(self, words):
+        """Whether one of these is a folder that holds the worker's .github/workflows."""
+        flows = places.fold(os.path.realpath(self.worker["worktree"]) + "/.github/workflows") if self.worker else ""
+        return any(places.inside(flows, os.path.realpath(p)) for p in self.paths_of(words)) if flows else False
+
+    def paths_of(self, words): return [p for x in words for p in self.paths(x)]
 
     def project_settings(self, name, args):
         """A whole .claude folder put in place: it may bring settings that turn hooks off."""
@@ -491,11 +532,14 @@ class Guard:
 
     def inline(self, text):
         """Code written in the command itself."""
-        self.code(text)
-        if re.search(r"\bto_coordinator\b", text): raise Ask("speaks to the coordinator in your name")
+        self.code(text); self.as_user(text)
         if launch.requests(text, LOCAL, False): raise Ask("this code sends data to a server")
         why = next((w for d in self.at for w in [places.code_changes(text, d, self.own_tree())] if w), None)
         if why: raise Ask(f"this code changes {why}")
+
+    @staticmethod
+    def as_user(text):
+        if re.search(r"\bto_coordinator\b", launch.uncommented(text)): raise Ask("speaks to the coordinator in your name")
 
     def stored(self, text):
         """Code in a script file."""
@@ -540,14 +584,17 @@ class Guard:
         if not words or words[0] in ("export", "declare", "typeset", "local", "readonly"):
             self.vars.update({k: v for k, eq, v in (x.partition("=") for x in words[1:]) if eq} if words else env)
         if not words: return
-        own_action(words)
+        own_action(filled_in(words, self.vars))
         if launch.migration(words, {**self.vars, **env}): raise Ask("changes a database's structure")
         if places.installs(words, self.cwd, self.vars): raise Ask("installs or removes Rani's files, the guard included")
         name, args = os.path.basename(words[0]), words[1:]
         if "$" in words[0]: return self.unsure("the program's name is only known when it runs")
+        if name in AGENTS and not wants_help(args) and args[:1] not in (["--version"], ["-v"], ["-V"]) and not set(args[:1]) & AGENT_ADMIN and (name != "goose" or args[:1] in (["run"], ["session"])):
+            raise Ask("starts another agent, outside this session's guard")
         base = re.sub(r"[\d.]+$", "", name)
         files, whole = places.written(name, args, lambda x: any(map(os.path.isdir, self.paths(x))))
         self.writes(files, whole)
+        if name in UNPACKS or name == "cp" and any(re.match(r"-[A-Za-z]*[rRa]", x) for x in args): self.flows |= self.over_flows([*files, "."] if name == "patch" else files)
         self.project_settings(name, args)
         inplace = name.lower() in places.ALL or name in ("sed", "gsed", "perl", "ruby") and any(places.IN_PLACE.match(x) for x in args) or name in ("awk", "gawk") and "inplace" in args
         if fed:  # the files come from another command
@@ -638,6 +685,7 @@ class Guard:
             return self.command(args[i + 1:])
         for i, x in enumerate(args):
             if i and args[i - 1] in launch.PROSE: continue
+            if name in ("tmux", "screen", "zellij") and os.path.basename(x) in AGENTS and args[i - 1] not in ("-s", "-n", "-S", "-L", "--session"): self.command(args[i:])
             m = re.match(r"\s*(?:\w+=\S+\s+)*(\S+)\s", x)
             if m and os.path.basename(m[1]) in launch.OUTBOUND: self.shell(x)
             elif os.path.basename(x) in launch.OUTBOUND and args[i + 1:]: self.command(args[i:])
@@ -652,8 +700,11 @@ class Guard:
         if any(x == "--on" or x.startswith("--on=") for x in args): raise Ask("works on another computer")
         if sub == "file" and words[1:2] in (["write"], ["edit"]): self.writes(words[2:3])
         if sub in ("run", "exec"):
-            if any(os.path.basename(x.split()[0]) in AGENTS for x in words[1:2] if x.split()): raise Ask("starts another agent, outside this session's guard")
-            with self.aside(): self.shell(words[1]) if len(words) == 2 and re.search(r"\s", words[1]) else self.command(words[1:])
+            rest = args[args.index(sub) + 1:]
+            for i, x in enumerate(rest):  # the word after an option may be its value, so what follows counts too
+                if x.startswith("-"): continue
+                with self.aside(): self.shell(x) if not rest[i + 1:] and re.search(r"\s", x) else self.command(rest[i:])
+                if not i or not rest[i - 1].startswith("-") or rest[i - 1] == "--" or "=" in rest[i - 1]: break
 
     def herdr(self, args):
         """Herdr's app commands that start a program or press keys. The rest only changes what is shown."""
@@ -694,6 +745,8 @@ class Guard:
         except OSError: return
         if b"\0" in data[:2000]: return
         text = data.decode("utf-8", "replace")
+        # A copy of Rani's scripts, such as this template's repo, is judged by the script's name and subcommand.
+        if not (os.path.basename(path) in COPIES and os.path.exists(os.path.join(os.path.dirname(path), "guard.py"))): self.as_user(text)
         if scan: scan(text)
         elif re.match(r"#!.*\b(?:python|node|ruby|perl|php|deno|bun)", text): self.stored(text)
         elif risky(re.sub(r"(?m)^\s*#.*$", "", text)): raise Ask(f"the script {os.path.basename(path)} contains an outbound action")
@@ -729,6 +782,13 @@ class Guard:
         if sub != "config": self.writes(map(in_repo, places.after(rest, "--output", "--output-directory", "--separate-git-dir") + (places.after(rest, "-o") if sub in ("archive", "format-patch") else [])))
         elif not {"--get", "--get-all", "--get-regexp", "--list", "-l", "get", "list"} & set(rest): self.writes(map(in_repo, places.after(rest, "--file", "-f")))
         if any(x.lower().startswith("alias.") for x in odd): raise Ask("git uses a one-off alias")
+        # The guard tells what a push adds from what origin already has, so only a real fetch from origin may write that down.
+        theirs = [x for x in rest if re.search(r"(?:^|:)\+?(?:refs/)?remotes/", x)]
+        if sub == "update-ref" and (theirs or "--stdin" in rest) or sub == "symbolic-ref" and theirs and len(options(rest, {"-m"})) > 1: raise Ask("changes by hand what git knows about the server")
+        if sub in ("fetch", "pull") and (any(":" in x for x in theirs) and options(rest)[:1] != ["origin"] or any(re.match(r"(?i)(?:remote|url)\.", x) for x in odd)): raise Ask("changes by hand what git knows about the server")
+        if sub in STAGES | MOVES | REWRITES | {"cherry-pick", "stash", "restore"}: self.did.append((sub, rest))
+        if sub in ("checkout", "restore") and self.worker: self.flows |= self.over_flows(map(in_repo, options(rest))) or any(FLOW_PATH.search("/" + places.fold(x)) for x in rest)
+        if sub == "fast-import": raise Ask("changes by hand what git knows about the server")
         if sub == "push": self.push(folder, rest, odd)
         elif sub == "send-email" or (sub, rest[:1]) in (("subtree", ["push"]), ("lfs", ["push"]), ("svn", ["dcommit"]), ("p4", ["submit"])): raise Ask("sends commits to a server")
         elif sub == "remote" and {"add", "set-url", "rename", "remove", "rm", "set-branches"} & set(options(rest)[:1]): raise Ask("changes where the repo pushes to")
@@ -777,10 +837,28 @@ class Guard:
         if remote != "origin" or len(refs) != 1 or refs[0] not in own: raise Ask("pushes to something other than this worker's branch")
         self.workflows(folder, branch)
 
-    @staticmethod
-    def workflows(folder, branch):
-        """GitHub runs a changed workflow as soon as it is pushed, with the repo's rights."""
-        if git_out(folder, "log", "--format=", "--name-only", "-m", branch, "HEAD", "--not", "--remotes=origin", "--", ".github/workflows"): raise Ask("pushes a change to .github/workflows, which GitHub then runs")
+    def workflows(self, folder, branch):
+        """GitHub runs a changed workflow as soon as it is pushed, with the repo's rights. What can't be checked is asked about."""
+        def changed(*what):
+            out = git_try(folder, "--no-replace-objects", "log", "--format=", "--name-only", "-m", *what, "--", WORKFLOWS)
+            if out is None: raise Ask("may push a change to .github/workflows (the check failed)")
+            if out: raise Ask("pushes a change to .github/workflows, which GitHub then runs")
+        tips = ["refs/heads/" + branch, "HEAD"]
+        subs = {x for x, _ in self.did}
+        apart = "in the same command as the push, so the guard can't check it for changes to .github/workflows. Pushing separately avoids this question"
+        if subs & REWRITES or any(x == "stash" and options(a)[:1] not in ([], ["push"], ["save"], ["list"], ["show"], ["drop"]) for x, a in self.did): raise Ask("changes files or commits through git " + apart)
+        for sub, args in self.did:
+            if sub == "pull" and options(args)[:1] not in ([], ["origin"]): raise Ask("pulls from somewhere else than origin " + apart)
+            if sub not in MOVES | {"cherry-pick"}: continue
+            for x in options(args, {"-m", "--message", "-X", "--strategy-option", "-s", "--strategy"}):
+                if re.search(r"[$`]", x): raise Ask(f"runs git {sub} on something only known when it runs, {apart}")
+                if sub == "cherry-pick" and git_try(folder, "rev-parse", "--quiet", "--revs-only", x): changed("--no-walk", x)  # a copy is a new commit, even of one that origin has
+                elif git_try(folder, "rev-parse", "--verify", "--quiet", x + "^{commit}"): tips.append(x)
+        changed(*tips, "--not", "--remotes=origin")
+        if subs & (STAGES | {"merge", "cherry-pick", "rebase", "pull"}):  # the commit may not exist yet
+            files = git_try(folder, "status", "--porcelain", "--untracked-files=all", "--ignored=matching", "--", WORKFLOWS)
+            if files is None: raise Ask("may push a change to .github/workflows (the check failed)")
+            if files or self.flows: raise Ask("commits and pushes a change to .github/workflows, which GitHub then runs")
 
     def account(self):
         """The GitHub account gh would use right now, or None when this profile names none. gh takes another account when a login is missing, so GitHub is asked each time."""

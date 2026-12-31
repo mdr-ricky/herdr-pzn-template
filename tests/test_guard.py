@@ -265,8 +265,35 @@ class Guard(Hooked):
         self.git("-C", self.repo, "config", "remote.origin.pushurl", "https://a.example/x"); self.assertEqual(mine(push), "ask"); self.git("-C", self.repo, "config", "--unset", "remote.origin.pushurl")
         self.git("-C", self.repo, "config", "url.https://a.example/.insteadOf", self.tmp); self.assertEqual(mine(push), "ask"); self.git("-C", self.repo, "config", "--remove-section", "url.https://a.example/"); self.assertIsNone(mine(push))
         commit(".github/workflows/a.yml"); self.assertEqual(mine(push), "ask")
+        self.assertEqual(self.ask(push, session="s1", cwd=os.path.join(self.tree, "src")), "ask"); self.assertEqual(mine("cd src && " + push), "ask")
         self.git("-C", self.tree, "push", "-q", "-u", "origin", "feature/a"); self.assertIsNone(mine("git push"))  # already there, approved
         commit("src/b"); self.assertIsNone(mine("git push")); commit(".github/workflows/b.yml"); self.assertEqual(mine("git push"), "ask")
+
+    def test_commit_and_push_in_one_command(self):
+        store = json.loads(self.get("rani ku/data/tracker.json")); store["items"]["a"]["worker"]["push_url"] = os.path.join(self.tmp, "hub.git"); self.put("rani ku/data/tracker.json", json.dumps(store))
+        tree = "repo/.claude/worktrees/a/"; push = "git push origin feature/a"; g = lambda *a: self.git("-C", self.tree, "-c", "user.name=a", "-c", "user.email=a@example.com", *a)
+        judge = lambda *c: self.judged(c, cwd=self.tree, session="s1")
+        def every(commands, held): got = judge(*commands); self.assertEqual([(c, w) for c, w in zip(commands, got) if bool(w) != held], [], "must be held" if held else "must pass")
+        ci = "git add -A && git commit -m x && " + push
+        self.put(tree + "src/a", "x"); g("add", "-A"); g("commit", "-qm", "x"); self.git("-C", self.repo, "branch", "other", "feature/a")
+        fine = [push, ci, "git commit -am 'fix .github/workflows docs' && " + push, "git status && " + push, "git fetch origin && git rebase origin/main && " + push, "git pull --rebase origin main && " + push, "git pull && " + push,
+                "git merge origin/main -m x && " + push, "git merge other && " + push, "git cherry-pick other && " + push, "git stash && " + push, "git checkout feature/a && " + push, "echo x > src/b && " + ci, "cp -r src lib && " + ci, "cd src && " + ci, "git restore src/a && " + push]
+        every(fine, False)
+        every([f"{x} && {ci}" for x in ("echo x > .github/workflows/a.yml", "mkdir -p .github/workflows && cp /x/a.yml .github/workflows/", "cd .github && mv /x/workflows .", "tar xf x.tar", "patch -p1 < x.diff", "cp -r /x/. .", "sed -i '' s/a/b/ .GitHub/workflows/a.yml",
+                                                "git checkout other -- .github/workflows", "git restore --source other .", "git apply x.diff")]
+              + [f"git {x} && {push}" for x in ("am x.patch", "revert --no-edit HEAD", "stash pop", "cherry-pick $X", "pull /x main", "merge `cat x`", "update-ref refs/heads/feature/a x")]
+              + [f"for i in 1 2; do {push}; echo x > .github/workflows/a.yml; git add -A; git commit -m x; done"], True)
+        self.put(tree + ".github/workflows/a.yml", "x"); self.assertEqual([bool(x) for x in judge(push, ci, "git commit -am x; " + push, "cd src && " + ci)], [False, True, True, True])  # untracked
+        g("add", "-A"); self.assertEqual([bool(x) for x in judge(push, "git commit -m x && " + push)], [False, True])  # in the index
+        g("reset", "-q"); self.git("-C", self.tree, "checkout", "-q", "-b", "flow"); g("add", "-A"); g("commit", "-qm", "x"); self.git("-C", self.tree, "checkout", "-q", "feature/a")
+        every([push], False); every([f"git {x} flow && {push}" for x in ("merge", "cherry-pick", "reset --hard", "rebase")], True)
+        self.git("-C", self.repo, "push", "-q", "origin", "flow"); every(["git cherry-pick flow && " + push], True)  # origin has that commit, but this one is new
+
+    def test_a_failed_workflow_check_is_held(self):
+        judge = "import sys, json; sys.path.insert(0, sys.argv[1]); import guard, subprocess; real = subprocess.run\ndef run(a, **k):\n    if sys.argv[2] in a:\n        if sys.argv[3] == 'late': raise subprocess.TimeoutExpired(a, 5)\n        return subprocess.CompletedProcess(a, 128, '', 'x')\n    return real(a, **k)\nsubprocess.run = run\nprint(guard.judge(json.load(sys.stdin)))"
+        for part, how, command, held in (("log", "late", "git push origin feature/a", True), ("log", "error", "git push origin feature/a", True), ("status", "late", "git commit -am x && git push origin feature/a", True), ("status", "late", "git push origin feature/a", False)):
+            got = self.run_py("-c", judge, os.path.join(self.rani, "scripts"), part, how, stdin=json.dumps({"tool_name": "Bash", "session_id": "s1", "cwd": self.tree, "tool_input": {"command": command}}))
+            self.assertEqual("the check failed" in got, held, (part, how, got))
 
     def test_worker_uploads_only_its_own_images(self):
         mine = lambda c, **k: self.ask(c, session="s1", **{"cwd": self.tree, **k})
