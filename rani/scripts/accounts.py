@@ -31,13 +31,13 @@ def write_gh(folder, user):
 
 def has_token(user, env):
     """Without a token for this user gh quietly uses another account's, so ask first. The token itself is thrown away unread."""
-    try: return subprocess.run(["gh", "auth", "token", "--hostname", "github.com", "--user", user], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, env={**os.environ, **env}).returncode == 0
+    try: return subprocess.run(["gh", "auth", "token", "--hostname", "github.com", "--user", user], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8, env={**os.environ, **env}).returncode == 0
     except (OSError, subprocess.TimeoutExpired): return False
 
 
 def gh_login(env):
     """(login, id) that GitHub itself reports; raises when it can't be asked."""
-    r = core.sh(["gh", "api", "user", "--hostname", "github.com", "--jq", "{login,id}"], timeout=12, env=env)
+    r = core.sh(["gh", "api", "user", "--hostname", "github.com", "--jq", "{login,id}"], timeout=10, env=env)
     if r.returncode: raise RuntimeError(core.short(r.stderr, 160) or "no answer")
     d = json.loads(r.stdout)
     return d["login"], d["id"]

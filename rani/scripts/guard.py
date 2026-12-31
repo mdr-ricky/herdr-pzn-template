@@ -3,7 +3,7 @@
 It reads shell commands and MCP tool names. This is a fence for agents that make mistakes, not a sandbox for programs that hide on purpose.
 What it can't be sure about is held too. A worker may push normally to its own branch.
 """
-import json, os, re, shlex, subprocess, sys
+import json, os, re, shlex, signal, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 # Words that make a command worth a question when the guard can't read it.
@@ -31,7 +31,26 @@ LOCAL = re.compile(r"^(?:[a-z][a-z0-9+.-]*://)?(?:[^/@]*@)?(?:localhost|127\.\d+
 MCP_READ = {"get", "list", "read", "search", "find", "fetch", "view", "query", "describe", "whoami", "status", "check", "show", "lookup", "inspect", "resolve", "unread", "count", "download", "export", "preview", "screenshot", "help", "guide"}
 
 
+LIMIT = 20  # seconds. The hook may take 30, and one that takes longer lets the call through; so stop well before that and ask.
+
+
 class Ask(Exception): """This command reaches someone else, or can't be judged."""
+
+
+def late(*_): raise Ask("the guard's check took too long")
+
+
+def own_action(words):
+    """Rani's scripts that need an ok, wherever they are in the command: after python options, `-m`, `uv run`, ..."""
+    for i, x in enumerate(words):
+        name = os.path.basename(x).lower()
+        m = re.fullmatch(r"-[a-z]*m(.+)", x, re.I)
+        if m or i and re.fullmatch(r"-[a-z]*m", words[i - 1], re.I): name = (m[1] if m else name).lower().split(".")[-1] + ".py"
+        rest = words[i + 1:]
+        if name not in {f for f, _ in OWN} or {"-h", "--help"} & set(rest): continue
+        for y in rest:
+            if (name, y) in OWN: raise Ask(OWN[name, y])
+        if name == "worker.py" and any(y.startswith("--o") for y in rest): raise Ask("starts a worker on a repo of another profile or identity")
 
 
 def git_out(folder, *args):
@@ -103,7 +122,7 @@ def options(args, valued=()):
 
 
 class Guard:
-    def __init__(self, cwd, worker=None, strict=False): self.cwd, self.worker, self.strict, self.depth, self.whole = cwd, worker, strict, 0, ""
+    def __init__(self, cwd, worker=None, strict=False): self.cwd, self.worker, self.strict, self.depth, self.whole, self.bare, self.known = cwd, worker, strict, 0, "", False, None
 
     def unsure(self, why):
         """Claude's own permission check still judges what passes here; agents without one stay strict."""
@@ -140,16 +159,18 @@ class Guard:
             name = os.path.basename(words[0])
             if name not in WRAP: break
             rest, valued = words[1:], WRAP[name]
+            if name in ("sudo", "doas") or name == "env" and any(x == "-" or x == "--ignore-environment" or re.fullmatch(r"-[A-Za-z]*i[A-Za-z]*", x) for x in rest): self.bare = True  # drops the session's environment
             if name == "command" and rest[:1] and rest[0] in ("-v", "-V"): return
             if name == "mise" or name == "direnv" or name == "op": rest = rest[rest.index("--") + 1:] if "--" in rest else rest[1:]
             while rest and rest[0].startswith("-"):
-                if name == "env" and rest[0] in ("-S", "--split-string") and rest[1:]: rest = shlex.split(rest[1]) + rest[2:]; break
+                if name == "env" and re.fullmatch(r"-[A-Za-z]*S|--split-string", rest[0]) and rest[1:]: rest = shlex.split(rest[1]) + rest[2:]; break
                 if name in ("npx",) and rest[0] in ("-c", "--call") and rest[1:]: self.shell(rest[1]); return
-                rest = rest[2 if rest[0] in valued else 1:]
+                rest = rest[2 if rest[0] in valued or name == "env" and re.fullmatch(r"-[A-Za-z]*[uC]", rest[0]) else 1:]
             if name in ("timeout", "gtimeout") and rest: rest = rest[1:]
             if name == "rtk" and rest[:1] == ["proxy"]: rest = rest[1:]
             words = rest
         if not words: return
+        own_action(words)
         name, args = os.path.basename(words[0]), words[1:]
         if "$" in words[0]: return self.unsure("the program's name is only known when it runs")
         base = re.sub(r"[\d.]+$", "", name)
@@ -160,9 +181,6 @@ class Guard:
         elif name in SHELLS or name in ("source", "."): self.run_shell(name, args, piped, bodies, text)
         elif base in CODE and not (base == "bun" and args[:1] and args[0] in ("run", "publish", "x")):
             if "-m" in args and base == "python": return self.command(args[args.index("-m") + 1:])
-            own = options(args) and OWN.get((os.path.basename(options(args)[0]), (options(args)[1:] or [""])[0]))
-            if own and not {"-h", "--help"} & set(args): raise Ask(own)
-            if options(args) and os.path.basename(options(args)[0]) == "worker.py" and any(x.startswith("--o") for x in args): raise Ask("starts a worker on a repo of another profile or identity")
             for i, x in enumerate(args):
                 if x in ("-c", "-e", "-p", "-r", "--eval", "--print", "eval") and args[i + 1:]: self.code(args[i + 1])
             if not options(args) or "-" in args: self.code("\n".join(bodies) + (text if piped else ""))
@@ -271,18 +289,20 @@ class Guard:
         """The GitHub account gh would use right now, or None when this profile names none. gh takes another account when a login is missing, so GitHub is asked each time."""
         import accounts, core
         want, env = core.CFG["account"]["github"], core.gh_env()
-        if not want: return None
+        if not want or self.known: return want
+        if self.bare: raise Ask(f"runs without this session's settings, so gh may not use {want}")
         if re.search(r"\b(?:GH|GITHUB)_[A-Z_]*(?:TOKEN|CONFIG_DIR|HOST)\b", self.whole): raise Ask(f"chooses its own GitHub login instead of {want}")
         if any(os.environ.get(k, "") != v for k, v in env.items()): raise Ask(f"this session does not use the profile's GitHub login ({want}); it was started before that was set")
         wrong = accounts.github_problem()
         if wrong: raise Ask(core.short(wrong, 400))
+        self.known = True
         return want
 
     def forge(self, name, args):
         words = options(args, {"-R", "--repo", "--hostname"})
         who = self.account() if name == "gh" and words and words[0] not in ("help", "version", "completion", "config", "auth") and not {"--help", "-h", "--version"} & set(args) else None
         try: self.forge_rules(name, args)
-        except Ask as e: raise Ask(f"{e} as {who}" if who else str(e))
+        except Ask as e: raise Ask(f"{e}, as {who}" if who else str(e))
 
     def forge_rules(self, name, args):
         words = options(args, {"-R", "--repo", "--hostname", "-g", "--group"})
@@ -385,6 +405,7 @@ def judge(d, item=None):
     """None when the call may go its normal way, else the reason to ask. `item` names the worker for agents that don't start with a known session."""
     tool, given = d.get("tool_name", ""), d.get("tool_input") or {}
     try:
+        signal.signal(signal.SIGALRM, late); signal.alarm(LIMIT)
         if "___" in tool and not tool.startswith("mcp__"): tool = "mcp__" + tool.replace("___", "__", 1)  # Droid
         if tool.startswith("mcp__"):
             import core
@@ -393,6 +414,7 @@ def judge(d, item=None):
             cwd = d.get("cwd") or os.getcwd()
             Guard(cwd, worker_of(d.get("session_id"), item), strict=bool(item)).shell(given["command"])
     except Ask as e: return str(e)
+    finally: signal.alarm(0)
 
 
 def main():

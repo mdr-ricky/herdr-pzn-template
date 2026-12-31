@@ -15,6 +15,8 @@ echo "$(git push origin main)"
 if true; then git push; fi
 ls | xargs -n 1 git push origin
 env -u X git push
+env -iu X git push
+env -iS "git push"
 timeout 60 git push
 eval "git push origin main"
 git push # don't forget

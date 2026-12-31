@@ -147,9 +147,9 @@ def doctor(home, state):
     accounts = [r for r in folders(rani) if os.path.exists(os.path.join(r, "config.json")) and any(load(os.path.join(r, "config.json"), {}).get("account", {}).values())]
     if others or accounts:
         r = run(sys.executable, "-I", os.path.join(rani, "scripts", "profile.py"), "check", "--json")
-        try: rows = json.loads(r.stdout)
-        except ValueError: add(False, "profiles", (r.stderr or r.stdout).strip()[-300:]); rows = {}
-        for id, lines in rows.items():
+        try: found = json.loads(r.stdout)
+        except ValueError: add(False, "profiles", (r.stderr or r.stdout).strip()[-300:]); found = {}
+        for id, lines in found.items():
             for x in lines:
                 if x["state"] == "note": print(f"-     {id}: {x['text']}")
                 else: add(x["state"] == "ok", f"{id}: {x['text']}", x["fix"])
@@ -231,6 +231,7 @@ def main():
     for f in write: save(f, want[f])
     if a.uninstall:  # Herdr's own editor hints in our mod folders
         gone += [f for f in (os.path.join(home, "mods", m, x) for m in ("rani", *SKIN.values()) for x in EDITOR) if os.path.exists(f)]
+        for r in folders(rani): shutil.rmtree(os.path.join(r, "scripts", "__pycache__"), ignore_errors=True)  # Python's own cache of our scripts
     for f in gone:
         os.remove(f); d = os.path.dirname(f)
         while d not in (home, *folders(rani)) and os.path.isdir(d) and not os.listdir(d): os.rmdir(d); d = os.path.dirname(d)
