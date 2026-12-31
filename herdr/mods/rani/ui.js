@@ -9,7 +9,7 @@ export const MONO = "JetBrains Mono";
 export const mono = (text, size = 10.5) => div().font_family(MONO).text_size(size).child(String(text));
 export const label = text => mono(text, 9.5).font_semibold().text_color(theme().muted);
 export const icon = (name, size = 14) => svg(`mods/rani/icons/${name}.svg`).size(size).flex_none();
-// Text with icons in it: rich("SIMPAN {enter}"). Only for our own words, not for text other people wrote.
+// Text with icons in it: rich("SAVE {enter}"). Only for our own words, not for text other people wrote.
 export function rich(text, size = 10.5, family = MONO) {
   const parts = String(text).split(/\{([a-z-]+)\}/);
   const el = div().text_size(size);
@@ -50,21 +50,21 @@ export const stat = (name, value, color, solid = false) => slab(C.grey, v_flex()
 
 export const bar = (part, color, h = 6) => div().relative().w_full().h(h).bg("#ffffff14").child(div().absolute().left(0).top(0).h(h).w(`${Math.max(0, Math.min(100, part * 100))}%`).bg(color));
 
-export const PHASE = { build: ["BIKIN", C.purple], ship: ["RILIS", C.orange] };
+export const PHASE = { build: ["BUILD", C.purple], ship: ["SHIP", C.orange] };
 export const phase = item => chip(...(PHASE[item.phase] ?? PHASE.build));
 export function status(s) {
-  if (s === "working") return chip("KERJA", C.purple, true);
-  if (s === "blocked") return chip("IZIN", C.orange, true);
-  if (s === "done") return chip("SELESAI", C.green);
+  if (s === "working") return chip("WORKING", C.purple, true);
+  if (s === "blocked") return chip("BLOCKED", C.orange, true);
+  if (s === "done") return chip("DONE", C.green);
   if (s === "idle") return chip("IDLE", theme().dim);
-  return chip("MATI", C.red);
+  return chip("STOPPED", C.red);
 }
 
 export function linkRow(id, l, on) {
   const t = theme();
   return h_flex().id(id).w_full().px(11).py(8).mb(6).gap(10).items_center().border(1.5).border_color(C.grey).bg(t.raised).cursor_pointer().hover(s => s.border_color(C.lime)).on_click(on)
     .child(v_flex().flex_1().min_w(0).gap(3).child(mono(l.label, 11).font_bold().truncate()).child(mono(l.url, 9.5).text_color(t.muted).truncate()))
-    .child(rich("BUKA {external}", 10.5).font_bold().text_color(C.lime));
+    .child(rich("OPEN {external}", 10.5).font_bold().text_color(C.lime));
 }
 
 export const history = rows => v_flex().w_full().gap(5).children(rows.map((h, i) => h_flex().id(`h-${i}`).w_full().items_start().gap(12)
@@ -90,6 +90,6 @@ export class Composer {
     const t = theme();
     return h_flex().w_full().gap(10).items_center()
       .child(Textarea.new(this.input).flex_1().min_w(0).h(50).px(10).py(7).border(1.5).border_color(this.focused ? C.lime : C.grey).bg(t.background).text_size(12.5).text_color(t.foreground))
-      .child(btn(`${id}-send`, this.busy ? "MENGIRIM…" : `KIRIM KE ${who().toUpperCase()} {enter}`, (_e, cx) => this.submit(cx), { solid: C.lime }));
+      .child(btn(`${id}-send`, this.busy ? "SENDING…" : `SEND TO ${who().toUpperCase()} {enter}`, (_e, cx) => this.submit(cx), { solid: C.lime }));
   }
 }

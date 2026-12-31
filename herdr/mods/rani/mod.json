@@ -7,17 +7,17 @@
    "group": "Board"
   },
   {
-   "title": "Catat ke Inbox",
+   "title": "Capture to Inbox",
    "command": "rani.capture",
    "group": "Board"
   },
   {
-   "title": "PR",
+   "title": "PRs",
    "command": "rani.prs",
    "group": "Board"
   },
   {
-   "title": "Issue",
+   "title": "Issues",
    "command": "rani.issues",
    "group": "Board"
   },
@@ -27,12 +27,12 @@
    "group": "Board"
   },
   {
-   "title": "Ganti nama koordinator",
+   "title": "Rename coordinator",
    "command": "rani.name",
    "group": "Board"
   },
   {
-   "title": "Ringkasan",
+   "title": "Summary",
    "command": "rani.summary",
    "group": "Board"
   }
