@@ -17,6 +17,23 @@ ls | xargs -n 1 git push origin
 env -u X git push
 env -iu X git push
 env -iS "git push"
+env -uC git push
+env -uX git push
+env -C /x git push
+env -S"git push"
+env -vS "-u X git push"
+env --split-string="git push"
+env --unset=X git push
+env --unset X git push
+env -P /bin git push
+env --unknown git push
+env -S "git\\_push"
+env -- git push
+sudo -nu me git push
+sudo --user me git push
+exec -la x git push
+exec -c git push
+xargs -0I {} git push
 timeout 60 git push
 eval "git push origin main"
 git push # don't forget

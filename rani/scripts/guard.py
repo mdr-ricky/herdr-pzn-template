@@ -11,7 +11,7 @@ OUTWARD = re.compile(r"(?i)(?<![a-z])(?:push|publish|deploy|release|merge|send|s
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 CODE = {"python", "node", "ruby", "perl", "php", "deno", "bun", "osascript"}
 # Programs that run the rest of their arguments, with the options that take a value.
-WRAP = {"sudo": {"-u", "-g", "-h", "-p"}, "env": {"-u", "-C", "-S"}, "command": set(), "builtin": set(), "exec": {"-a"}, "nohup": set(), "time": {"-o", "-f"},
+WRAP = {"sudo": {"-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U", "-r", "-t", "--user", "--group", "--host", "--prompt", "--chdir", "--chroot", "--role", "--type", "--command-timeout"}, "env": set(), "command": set(), "builtin": set(), "exec": {"-a"}, "nohup": set(), "time": {"-o", "-f"},
         "nice": {"-n"}, "ionice": {"-c", "-n"}, "caffeinate": {"-t", "-w"}, "timeout": {"-s", "-k", "--signal", "--kill-after"}, "gtimeout": {"-s", "-k"}, "stdbuf": {"-i", "-o", "-e"},
         "xargs": {"-I", "-n", "-P", "-L", "-d", "-a", "-E", "-s", "-J", "-R"}, "setsid": set(), "doas": {"-u"}, "rtk": set(), "watch": {"-n"},
         "npx": {"-p", "--package"}, "bunx": set(), "pnpx": set(), "dlx": set(), "mise": set(), "direnv": set(), "dotenv": {"-e"}, "op": set()}
@@ -38,6 +38,39 @@ class Ask(Exception): """This command reaches someone else, or can't be judged."
 
 
 def late(*_): raise Ask("the guard's check took too long")
+
+
+def skip(option, valued):
+    """How many words an option takes. In a cluster like -nu the first letter that wants a value takes the rest of the word, or else the next one."""
+    if option in valued: return 2
+    if re.match(r"-[A-Za-z0-9]{2}", option):
+        for i, c in enumerate(option[1:], 1):
+            if "-" + c in valued: return 2 if i == len(option) - 1 else 1
+    return 1
+
+
+def env_words(rest):
+    """What `env` runs, as (words, whether it starts from an empty environment). An option it doesn't know is asked about."""
+    bare = False
+    while rest and rest[0].startswith("-"):
+        x, rest = rest[0], rest[1:]
+        if x == "--": break
+        if x in ("-", "--ignore-environment"): bare = True; continue
+        name, eq, value = x.partition("=")
+        m = re.fullmatch(r"-([0iv]*)(?:([uCPSa])(.*))?", x, re.S)
+        if m:
+            bare |= "i" in m[1]
+            if not m[2]: continue
+            split, value, eq = m[2] == "S", m[3], m[3]
+        elif name in ("--unset", "--chdir", "--argv0", "--split-string"): split = name == "--split-string"
+        elif name in ("--null", "--debug", "--help", "--version", "--block-signal", "--default-signal", "--ignore-signal", "--list-signal-handling"): continue
+        else: raise Ask(f"env has an option the guard doesn't know ({name})")
+        if not eq: value, rest = "".join(rest[:1]), rest[1:]
+        if split:
+            if "\\" in value or "$" in value: raise Ask("env splits a text the guard can't read")
+            rest = shlex.split(value) + rest
+    if rest and rest[0].startswith("-"): raise Ask("env runs something the guard can't read")
+    return rest, bare
 
 
 def own_action(words):
@@ -159,13 +192,15 @@ class Guard:
             name = os.path.basename(words[0])
             if name not in WRAP: break
             rest, valued = words[1:], WRAP[name]
-            if name in ("sudo", "doas") or name == "env" and any(x == "-" or x == "--ignore-environment" or re.fullmatch(r"-[A-Za-z]*i[A-Za-z]*", x) for x in rest): self.bare = True  # drops the session's environment
+            # These drop the session's environment, and with it the profile's GitHub login.
+            if name in ("sudo", "doas"): self.bare = True
+            if name == "env": rest, bare = env_words(rest); self.bare |= bare
             if name == "command" and rest[:1] and rest[0] in ("-v", "-V"): return
             if name == "mise" or name == "direnv" or name == "op": rest = rest[rest.index("--") + 1:] if "--" in rest else rest[1:]
-            while rest and rest[0].startswith("-"):
-                if name == "env" and re.fullmatch(r"-[A-Za-z]*S|--split-string", rest[0]) and rest[1:]: rest = shlex.split(rest[1]) + rest[2:]; break
+            while name != "env" and rest and rest[0].startswith("-"):
                 if name in ("npx",) and rest[0] in ("-c", "--call") and rest[1:]: self.shell(rest[1]); return
-                rest = rest[2 if rest[0] in valued or name == "env" and re.fullmatch(r"-[A-Za-z]*[uC]", rest[0]) else 1:]
+                if name == "exec" and re.match(r"-[acl]*c", rest[0]): self.bare = True
+                rest = rest[skip(rest[0], valued):]
             if name in ("timeout", "gtimeout") and rest: rest = rest[1:]
             if name == "rtk" and rest[:1] == ["proxy"]: rest = rest[1:]
             words = rest
@@ -289,8 +324,9 @@ class Guard:
         """The GitHub account gh would use right now, or None when this profile names none. gh takes another account when a login is missing, so GitHub is asked each time."""
         import accounts, core
         want, env = core.CFG["account"]["github"], core.gh_env()
-        if not want or self.known: return want
+        if not want: return None
         if self.bare: raise Ask(f"runs without this session's settings, so gh may not use {want}")
+        if self.known: return want
         if re.search(r"\b(?:GH|GITHUB)_[A-Z_]*(?:TOKEN|CONFIG_DIR|HOST)\b", self.whole): raise Ask(f"chooses its own GitHub login instead of {want}")
         if any(os.environ.get(k, "") != v for k, v in env.items()): raise Ask(f"this session does not use the profile's GitHub login ({want}); it was started before that was set")
         wrong = accounts.github_problem()
