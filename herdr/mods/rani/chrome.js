@@ -1,9 +1,9 @@
 import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, layout, nextCommand, openOverlay, panes, run, settings, shared, setShared, spaces, theme, window } from "herdr";
-import { agentOf, ago, decisions, itemOf, live, liveCount, openItems, poll, store, tilde } from "./data.js";
+import { act, agentOf, ago, decisions, itemIn, itemOf, live, liveCount, me, openItems, poll, profileOfSpace, several, shownRoot, store, switchBy, tilde, waitingElsewhere } from "./data.js";
 import { C, chip, icon, mono, next, phase, status, stop } from "./ui.js";
-import { open, openSession } from "./frame.js";
+import { closeAll, open, openSession } from "./frame.js";
 import { findNode, toggleSidebar } from "./sidebar.js";
 
 const programIcon = (p, size = 14) => p?.icon ? (p.tint ? svg(p.icon).size(size).flex_none().text_color(theme().muted) : image(p.icon).size(size).flex_none()) : svg("mods/rani/icons/terminal.svg").size(size).flex_none().text_color(theme().dim);
@@ -13,7 +13,7 @@ export class TabsView {
     if (checking()) return;
     poll(cx);
     // `rani.inbox`, `rani.prs`, ... from the palette, keys.json or `herdr-app do`.
-    cx.spawn(async cx => { for (;;) { const c = await nextCommand(); if (c === "capture") open("capture", {}, { width: 480, height: 178 }); else if (c === "name") open("name", {}, { width: 420, height: 150 }); else if (c === "session") { const it = itemOf(spaces().find(s => s.active)?.tabs.find(x => x.active)?.name ?? ""); if (it) openSession(it.id); } else if (["inbox", "prs", "issues", "kanban", "summary"].includes(c)) open(c); cx.notify(); } });
+    cx.spawn(async cx => { for (;;) { const c = await nextCommand(); if (c === "profile" || c === "profile-next") switchBy(1); else if (c === "profile-prev") switchBy(-1); else if (c === "restore") act("name", ["restore"], "Asked the session to take its name back"); else if (c === "capture") open("capture", {}, { width: 480, height: 178 }); else if (c === "name") open("name", {}, { width: 420, height: 150 }); else if (c === "session") { const it = itemOf(spaces().find(s => s.active)?.tabs.find(x => x.active)?.name ?? ""); if (it) openSession(it.id); } else if (["inbox", "prs", "issues", "kanban", "summary"].includes(c)) open(c); cx.notify(); } });
   }
 
   nav(id, name, glyph, on, active, badge) {
@@ -31,7 +31,10 @@ export class TabsView {
     return [on, () => { if (on) run("layout.hide", { id: "panel" }); else { run("layout.select", { stack: "panel-body", child: id }); run("layout.show", { id: "panel" }); } }];
   }
 
-  render() {
+  render(cx) {
+    const now = shownRoot();
+    if (this.shown && this.shown !== now) cx.timer.after(0, closeAll);
+    this.shown = now;
     const t = theme(), w = window(), root = layout(), side = findNode(root, "sidebar");
     const tab = spaces().find(s => s.active)?.tabs.find(x => x.active);
     const mine = panes().filter(p => p.tab === tab?.id), lead = mine.find(p => p.program?.agent) ?? mine[0];
@@ -55,6 +58,7 @@ export class TabsView {
         .child(div().min_w(0).truncate().child(item ? item.title : `${lead?.program?.name ?? ""} · ${tilde(lead?.cwd)}`))
         .when(Boolean(item), el => el.child(phase(item))).when(Boolean(agent), el => el.child(status(agent.status)).child(mono(ago(agent.since), 10).flex_none().text_color(t.muted)))
         .when(Boolean(item?.next), el => el.child(next(item.next, 11, t.muted).flex_1().truncate())))
+      .when(several(), el => el.child(this.nav("profile", me().name, "layers", () => switchBy(1), false, waitingElsewhere())))
       .child(nav("inbox", "Inbox", "inbox", store.snap.inbox.length)).child(nav("prs", "PRs", "pr", f.review)).child(nav("issues", "Issues", "issue"))
       .child(nav("kanban", "Kanban", "kanban")).child(nav("summary", "Summary", "chart"))
       .child(pan("files", "Files", "file")).child(pan("changes", "Changes", "changes")).child(pan("worker", "Worker", "worker"));
@@ -64,7 +68,7 @@ export class TabsView {
 export class SideView {
   folded() { return shared("rani.folded") ?? {}; }
   row(space, tab) {
-    const t = theme(), item = space.name === store.snap.config.space ? itemOf(tab.name) : null, agent = agentOf(tab);
+    const t = theme(), item = itemIn(space, tab), agent = agentOf(tab);
     const pane = panes().find(p => p.tab === tab.id), here = space.active && tab.active;
     const st = agent?.status, ask = item?.status === "needs_decision";
     const name = tab.name.replace(/^w-/, ""), dot = { working: C.purple, blocked: C.orange, done: C.green }[st];
@@ -83,7 +87,7 @@ export class SideView {
   }
   render() {
     const t = theme(), folded = this.folded(), blocked = openItems().filter(i => live(i) === "blocked").length, asks = decisions().length;
-    const all = [...spaces()].sort((a, b) => (b.name === store.snap.config.space) - (a.name === store.snap.config.space));
+    const all = [...spaces()].sort((a, b) => Boolean(profileOfSpace(b)) - Boolean(profileOfSpace(a)));
     const allFolded = all.every(s => folded[s.id]);
     const small = (id, glyph, tip, on) => div().id(id).p(3).text_color(t.muted).hover(s => s.text_color(t.foreground)).cursor_pointer().tooltip(tip).on_click(on).child(icon(glyph, 11));
     return v_flex().id("rani-side").size_full().min_h(0).on_size_change(({ height }) => { store.size.height = height / settings().zoom + 78; })
@@ -94,7 +98,7 @@ export class SideView {
       .child(v_flex().id("rani-list").flex_1().min_h(0).px(4).pb(8).overflow_y_scrollbar().mode("hover").children(all.map(s => v_flex().w_full().mb(3)
         .child(h_flex().id(`s-${s.id}`).h(25).px(6).gap(7).items_center().bg(t.hover).cursor_pointer().on_click(() => setShared("rani.folded", { ...folded, [s.id]: !folded[s.id] }))
           .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "space", target: { id: s.id } } }); })
-          .child(icon(folded[s.id] ? "chevron-right" : "chevron-down", 10)).child(div().size(9).rounded(2).bg(s.name === store.snap.config.space ? "#ffc93d" : t.dim))
+          .child(icon(folded[s.id] ? "chevron-right" : "chevron-down", 10)).child(div().size(9).rounded(2).bg(profileOfSpace(s) ? "#ffc93d" : t.dim))
           .child(div().flex_1().min_w(0).truncate().text_size(12).font_bold().child(s.name)).child(mono(s.tabs.length, 9.5).text_color(t.muted)))
         .when(!folded[s.id], el => el.children(s.tabs.map(x => this.row(s, x)))))));
   }

@@ -35,6 +35,24 @@
    "title": "Summary",
    "command": "rani.summary",
    "group": "Board"
+  },
+  {
+   "title": "Switch profile",
+   "command": "rani.profile",
+   "group": "Board",
+   "words": "profile work personal next"
+  },
+  {
+   "title": "Previous profile",
+   "command": "rani.profile-prev",
+   "group": "Board",
+   "words": "profile switch"
+  },
+  {
+   "title": "Give the coordinator's session its name back",
+   "command": "rani.restore",
+   "group": "Board",
+   "words": "login rename session"
   }
  ]
 }

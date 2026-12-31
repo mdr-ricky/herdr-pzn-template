@@ -2,7 +2,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { exec, run, spaces, theme } from "herdr";
-import { act, ago, agentOf, copy, dayKey, decisions, greeting, itemOf, live, liveCount, money, openItems, plural, refreshForge, reload, stamp, store, tabOf, tilde, who } from "./data.js";
+import { act, agentOf, ago, copy, dayKey, decisions, greeting, itemOf, live, liveCount, money, openItems, plural, refreshForge, reload, root, several, stamp, store, switchProfile, tabOf, tilde, waitingIn, who } from "./data.js";
 import { C, MONO, bar, btn, chip, heading, history, label, mono, next, phase, rich, slab, status, stop, icon } from "./ui.js";
 import { open, openSession } from "./frame.js";
 
@@ -52,6 +52,10 @@ export class PanelView {
     return [this.head("BOARD", "ALL WORKERS", item ? [btn("to-worker", "WORKER {chevron-right}", (_e, cx) => { this.board = false; cx.notify(); })] : []),
       v_flex().id("board").flex_1().min_h(0).p(12).overflow_y_scrollbar().mode("hover")
         .when(Boolean(store.error), el => el.child(div().w_full().mb(10).p(8).border(1.5).border_color(C.red).child(mono(store.error, 10).text_color(C.red))))
+        .when(several(), el => el.child(h_flex().w_full().mb(10).gap(6).items_center().flex_wrap().child(mono("PROFILE", 10).font_bold())
+          .children(store.list.map(p => { const here = p.root === root(), n = here ? 0 : waitingIn(p); return btn(`profile-${p.id}`, `${p.name.toUpperCase()}${n ? ` · ${n} WAITING` : ""}`, (_e, cx) => { if (!here) cx.spawn(() => switchProfile(p.id)); }, { solid: here ? C.lime : null, color: n ? C.orange : null, small: true }); }))))
+        .children(Object.entries(s.accounts ?? {}).map(([what, text]) => v_flex().w_full().mb(10).p(8).gap(6).border(1.5).border_color(C.red).child(mono(`${what.toUpperCase()}: ${text}`, 10).text_color(C.red))
+          .when(what === "Session", el => el.child(h_flex().child(btn("restore", "RESTORE NAME", (_e, cx) => cx.spawn(() => act("name", ["restore"], "Asked the session to take its name back")), { small: true }))))))
         .child(slab(C.orange, v_flex().p(12).gap(9)
           .child(rich(greeting(), 18, null).font_bold())
           .child(rich(asks.length ? `${plural(asks.length, "item needs", "items need")} an answer {pickaxe}` : n ? `${plural(n, "thing")} in the inbox {eye}` : "Ready when you are {bolt}", 11.5).font_bold().text_color(asks.length || n ? C.orange : C.lime))

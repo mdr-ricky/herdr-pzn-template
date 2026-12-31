@@ -107,5 +107,11 @@ def refresh(minutes):
     if not (a["github"] or a["claude_email"] or a["claude_dir"]):
         if os.path.exists(core.path("accounts.json")): os.remove(core.path("accounts.json"))
         return {}
-    if core.due(core.read("accounts.json", {}).get("at"), minutes): core.write("accounts.json", {"at": core.now(), "problems": problems()})
+    if core.due(core.read("accounts.json", {}).get("at"), minutes):
+        found = problems()
+        import worker
+        try: lost = worker.lost_name()
+        except (SystemExit, Exception): lost = ""  # Herdr is closed, or no session to look at
+        if lost: found["Session"] = lost
+        core.write("accounts.json", {"at": core.now(), "problems": found})
     return core.read("accounts.json", {})["problems"]

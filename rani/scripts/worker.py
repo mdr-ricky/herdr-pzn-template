@@ -179,6 +179,14 @@ def restore_name(address, name, tab, state):
     core.to_coordinator("/rename " + tab, {"address": address}); print(f"Asked the session to take back its name {tab}")
 
 
+def lost_name():
+    """What is wrong with the coordinator's session name, or "". A /login can copy a session without its name; then workers can't reach it."""
+    t = core.find_terminal(core.CFG["coordinator"])
+    if not t: return ""
+    name = session_of(t["address"], core.claude_dir())[1]
+    return "" if name == core.CFG["coordinator"] else f"the session is called \"{core.short(name, 40)}\", so workers can't reach it by name. Run, outside that session: name.py restore"
+
+
 def relink(a):
     """After a /login that copied the session: record the new session id. Takes no id; the guard asks the user first."""
     it = core.read("tracker.json", EMPTY)["items"].get(a.id) or {}

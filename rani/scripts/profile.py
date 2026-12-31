@@ -1,7 +1,7 @@
 """Profiles: one Rani per profile (e.g. Personal and Work), each with its own folder, space, data, repos and accounts."""
 import argparse, json, os, re, shlex, shutil, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import accounts, core
+import accounts, core, worker
 from name import slug
 
 HOME = os.path.expanduser("~")
@@ -283,7 +283,7 @@ def inspect():
         row(True, f"space {core.CFG['space']}")
         choice = other_choice(here["id"])
         if choice is not None and choice != folder: row(False, "Herdr's Claude Accounts panel agrees", f"new Claude tabs from Herdr's menu would use {tilde(choice or HOME + '/.claude')} in this space, this profile uses {tilde(folder or HOME + '/.claude')}. Choose the right account in that panel")
-        try: lost = lost_name()
+        try: lost = worker.lost_name()
         except (SystemExit, Exception) as e: note("coordinator's session not checked: " + core.short(str(e), 160))
         else: row(not lost, "coordinator's session name", lost)
     if core.ROOT != core.MAIN:
@@ -291,15 +291,6 @@ def inspect():
         old = [f for f, b in want.items() if have.get(f) != b]
         row(not old, "same version as the first profile", f"{len(old)} file{'' if len(old) == 1 else 's'} differ, e.g. {old[0] if old else ''}. Run python3 install.py")
     return out
-
-
-def lost_name():
-    """A /login can copy a session without its name; then workers can't reach the coordinator."""
-    import worker
-    t = core.find_terminal(core.CFG["coordinator"])
-    if not t: return ""
-    name = worker.session_of(t["address"], core.claude_dir())[1]
-    return "" if name == core.CFG["coordinator"] else f"the session is called \"{core.short(name, 40)}\", so workers can't reach it by name. Run, outside that session: name.py restore"
 
 
 def check(a):

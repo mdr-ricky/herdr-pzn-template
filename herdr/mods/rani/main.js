@@ -17,7 +17,7 @@ export default class Rani extends View {
     this.part = new (VIEWS[p.view] ?? PanelView)(p, cx);
     if (p.overlay) { this.focus = cx.focus_handle(); this.focus.focus(); }
   }
-  async close() { if (store.open?.id === props()?.overlay) store.open = null; }
+  async close() { store.small.delete(props()?.overlay); if (store.open?.id === props()?.overlay) store.open = null; }
   render(cx) {
     shared("rani.rev"); // redraw when the data changes
     const body = this.part.render(cx);

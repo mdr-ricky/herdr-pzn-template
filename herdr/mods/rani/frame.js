@@ -2,7 +2,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { closeOverlay, openOverlay, props, theme } from "herdr";
-import { store } from "./data.js";
+import { root, store } from "./data.js";
 import { C, btn, mono, rich, slab } from "./ui.js";
 
 export function open(view, extra = {}, small = null) {
@@ -13,9 +13,16 @@ export function open(view, extra = {}, small = null) {
     if (same) return;
   }
   const { width, height } = store.size;
-  const id = openOverlay({ mod: "rani", kind: "dialog", frame: "none", props: { view, ...extra },
+  const id = openOverlay({ mod: "rani", kind: "dialog", frame: "none", props: { view, root: root(), ...extra },
     width: Math.round(small?.width ?? width - 60), height: Math.round(small?.height ?? height - 64) });
-  if (!small) store.open = { view, id };
+  if (small) store.small.add(id); else store.open = { view, id };
+}
+// Another profile came on screen: its dialogs would show and send the wrong things.
+export function closeAll() {
+  for (const id of store.small) closeOverlay(id);
+  store.small.clear();
+  if (store.open) closeOverlay(store.open.id);
+  store.open = null;
 }
 export const openSession = id => open("session", { item: id }, { width: Math.min(1100, store.size.width - 140), height: store.size.height - 110 });
 export const shut = () => closeOverlay(props().overlay);
