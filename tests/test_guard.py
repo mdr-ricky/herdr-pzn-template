@@ -278,7 +278,7 @@ class Guard(Hooked):
         self.put(tree + "src/a", "x"); g("add", "-A"); g("commit", "-qm", "x"); self.git("-C", self.repo, "branch", "other", "feature/a")
         fine = [push, ci, "git commit -am 'fix .github/workflows docs' && " + push, "git status && " + push, "git fetch origin && git rebase origin/main && " + push, "git pull --rebase origin main && " + push, "git pull && " + push,
                 "git merge origin/main -m x && " + push, "git merge other && " + push, "git cherry-pick other && " + push, "git stash && " + push, "git checkout feature/a && " + push, "echo x > src/b && " + ci, "cp -r src lib && " + ci, "cd src && " + ci, "git restore src/a && " + push,
-                "git mv src/a src/c && " + ci, "git fetch --all && git rebase origin/main && " + push, "git checkout -b new && git checkout feature/a && " + push, "git checkout src/a && " + push, "python3 -c 'open(\"src/x\", \"w\")' && " + ci, "git merge -m 'a b' origin/main && " + push]
+                "git mv src/a src/c && " + ci, "git fetch --all && git rebase origin/main && " + push, "git checkout -b new && git checkout feature/a && " + push, "git checkout src/a && " + push, "python3 -c 'open(\"src/x\", \"w\")' && " + ci, "git merge -m 'a b' origin/main && " + push, "git cherry-pick -x other && " + push, "git rebase -x 'npm test' origin/main && " + push, "git merge -s ort origin/main && " + push, "git switch -c new2 && git switch feature/a && " + push]
         self.put(tree + "flow.py", "p = '.github/workflows/a.yml'\nopen(p, 'w').write('x')\n"); every(fine, False)
         every([f"{x} && {ci}" for x in ("echo x > .github/workflows/a.yml", "mkdir -p .github/workflows && cp /x/a.yml .github/workflows/", "cd .github && mv /x/workflows .", "tar xf x.tar", "patch -p1 < x.diff", "cp -r /x/. .", "sed -i '' s/a/b/ .GitHub/workflows/a.yml",
                                                 "git checkout other -- .github/workflows", "git restore --source other .", "git apply x.diff", "git mv src/a .github/workflows/a.yml",
@@ -288,7 +288,7 @@ class Guard(Hooked):
         self.put(tree + ".github/workflows/a.yml", "x"); self.assertEqual([bool(x) for x in judge(push, ci, "git commit -am x; " + push, "cd src && " + ci)], [False, True, True, True])  # untracked
         g("add", "-A"); self.assertEqual([bool(x) for x in judge(push, "git commit -m x && " + push)], [False, True])  # in the index
         g("reset", "-q"); self.git("-C", self.tree, "checkout", "-q", "-b", "flow"); g("add", "-A"); g("commit", "-qm", "x"); self.git("-C", self.tree, "checkout", "-q", "feature/a")
-        every([push], False); every([f"git {x} && {push}" for x in ("checkout flow && git checkout feature/a", "rebase --onto=flow main", "merge -")], True); every([f"git {x} flow && {push}" for x in ("merge", "cherry-pick", "reset --hard", "rebase")], True)
+        every([push], False); every([f"git {x} && {push}" for x in ("checkout flow && git checkout feature/a", "rebase --onto=flow main", "merge -", "cherry-pick -x flow", "cherry-pick -s flow", "rebase -m flow", "branch -C flow feature/a", "merge -S flow", "merge " + "a" * 40, "reset --hard " + "a" * 40, f"fetch /x main && git merge {'a' * 40}")], True); every([f"git {x} flow && {push}" for x in ("merge", "cherry-pick", "reset --hard", "rebase")], True)
         self.git("-C", self.repo, "push", "-q", "origin", "flow"); every(["git cherry-pick flow && " + push], True)  # origin has that commit, but this one is new
 
     def test_a_failed_workflow_check_is_held(self):

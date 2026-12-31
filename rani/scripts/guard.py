@@ -158,8 +158,10 @@ def git_out(folder, *args): return git_try(folder, *args) or ""
 WORKFLOWS = ":(top,icase).github/workflows"
 FLOW_PATH = re.compile(r"/\.github(?:/workflows(?:/.*)?)?$", re.S)
 FETCH_VALUED = {"--depth", "--deepen", "--shallow-since", "--shallow-exclude", "--refmap", "-o", "--server-option", "-j", "--jobs", "--upload-pack", "--negotiation-tip", "--filter", "-X", "--strategy-option", "-s", "--strategy"}
-# Words after these are no commits.
-MOVE_VALUED = {"-m", "--message", "-X", "--strategy-option", "-s", "--strategy", "-F", "--file", "-x", "--exec", "-b", "-B", "-c", "-C", "--orphan", "--into-name", "--cleanup"}
+# Words after these are no commits. The same letter differs per subcommand: `cherry-pick -x` takes no word.
+STRATEGY = {"-X", "--strategy-option", "--strategy"}
+MOVE_VALUED = {"merge": {"-m", "--message", "-F", "--file", "-s", "--into-name", "--cleanup", *STRATEGY}, "rebase": {"-s", "-x", "--exec", *STRATEGY}, "cherry-pick": {"-m", "--mainline", "--cleanup", *STRATEGY},
+               "checkout": {"-b", "-B", "--orphan"}, "switch": {"-c", "-C", "--orphan"}}
 
 
 def own_branch(refspec):
@@ -885,7 +887,7 @@ class Guard:
                 continue
             if sub not in MOVES | {"cherry-pick"}: continue
             args = args[:args.index("--")] if "--" in args else args
-            for x in options(args, MOVE_VALUED) + [x[7:] for x in args if x.startswith("--onto=")]:
+            for x in options(args, MOVE_VALUED.get(sub, ())) + [x[7:] for x in args if x.startswith("--onto=")]:
                 x = "@{-1}" if x == "-" else x
                 if re.search(r"[$`]", x): raise Ask(f"runs git {sub} on something only known when it runs, {apart}")
                 known = git_try(folder, "rev-parse", "--quiet", "--revs-only", x)
@@ -895,6 +897,7 @@ class Guard:
                 if not re.match(r"[0-9a-f]{7,}$", x) and (moving and not x.startswith("origin/") or fetches and (sub == "cherry-pick" or "FETCH_HEAD" in x)): raise Ask(f"fetches and runs git {sub} {apart}")
                 if sub == "cherry-pick": changed("--no-walk", x)  # a copy is a new commit, even of one that origin has
                 elif git_try(folder, "rev-parse", "--verify", "--quiet", x + "^{commit}"): tips.append(x)
+                elif not os.path.lexists(os.path.join(folder, x)): raise Ask(f"runs git {sub} on a commit that isn't here yet ({x}) {apart}")  # git repeats a full hash without looking for it
         changed(*tips, "--not", "--remotes=origin")
         if subs & (STAGES | {"merge", "cherry-pick", "rebase", "pull"}):  # the commit may not exist yet
             files = git_try(folder, "status", "--porcelain", "--untracked-files=all", "--ignored=matching", "--", WORKFLOWS)
