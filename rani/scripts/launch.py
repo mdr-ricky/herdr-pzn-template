@@ -27,7 +27,9 @@ def migration(words, env):
     for i, x in enumerate(words[:3]):
         rule = MIGRATE.get(os.path.basename(x))
         if rule and (not i or re.match(r"python|php|ruby", os.path.basename(words[0]))):
-            if any(env.get(k) == "test" for k in TEST_ENV.get(os.path.basename(x), ())): return False
+            names = TEST_ENV.get(os.path.basename(x), ())
+            chosen = next((env[k] for k in names if env.get(k)), None)  # the program takes the first one that is set
+            if chosen == "test" and not any(y in ("-e", "--env", "--environment") or y.partition("=")[0] in (*names, "--env", "--environment") for y in words[i + 1:]): return False
             spots = [k for k in range(i + 1, len(words)) if not words[k].startswith("-")]
             for n, k in enumerate(spots):  # the word after an option may be its value, so what follows counts too
                 if re.match(rule, " ".join(words[j] for j in spots[n:])): return True
@@ -61,6 +63,22 @@ def call(text, start):
     return text[start:i]
 
 
+def arguments(inner):
+    """The arguments of a call, split at its own commas only."""
+    out, depth, quote, start, i = [], 0, "", 1, 1
+    while i < len(inner):
+        c = inner[i]
+        if quote:
+            if c == "\\": i += 1
+            elif c == quote: quote = ""
+        elif c in "\"'`": quote = c
+        elif c in "([{": depth += 1
+        elif c in ")]}" and depth: depth -= 1
+        elif c == "," and not depth or c in ")]}": out.append(inner[start:i].strip()); start = i + 1
+        i += 1
+    return [x for x in out if x]
+
+
 def requests(text, local, known_only):
     """Whether code sends data to another computer. With known_only an address that can't be read is let through."""
     text = uncommented(text)
@@ -68,8 +86,11 @@ def requests(text, local, known_only):
         inner, mail = call(text, m.end()), "SMTP" in m[0]
         if re.match(r"(?:requests|httpx)\.request|urlopen|Request|fetch|axios\s*$", m[0]) and not WRITES.search(inner): continue
         # Only the address itself counts, never one in another argument: the first argument, the second of .request(), or url=.
-        given = re.search(r"""\burl["']?\s*[=:]\s*([^,)}]+)""", inner) if re.search(r"\burl[\"']?\s*[=:]", inner) else re.match(r"\(\s*[^,]+,\s*([^,)]+)" if m[0].rstrip().endswith(".request") else r"\(\s*([^,)]+)", inner)
-        word = (given[1] if given else "").strip()
+        own = arguments(inner)
+        if own and own[0].startswith("{"): own = arguments(own[0])  # axios({url: ...})
+        named = [re.sub(r"""^["']?url["']?\s*[=:]\s*""", "", x) for x in own if re.match(r"""(?:url|"url"|'url')\s*[=:](?!=)""", x)]
+        plain = [x for x in own if not re.match(r"""(?:\w+|"\w+"|'\w+')\s*[=:](?!=)""", x)][m[0].rstrip().endswith(".request"):]
+        word = (plain[:1] or named[:1] or [""])[0]
         text_of = re.match(r"""[frb]?["'`]([^"'`]*)""", word) or re.fullmatch(r"[A-Za-z_]\w*", word) and re.search(rf"""\b{word}\s*=\s*[frb]?["'`]([^"'`]*)""", text)
         url = text_of[1] if text_of and (mail or re.match(r"(?i)https?://", text_of[1])) else None
         if url and (not local.match(url) or "@" in url) or not url and not known_only: return True
