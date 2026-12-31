@@ -38,7 +38,7 @@ herdr-app status
 python3 -I ~/rani/scripts/forge.py refresh
 python3 -I ~/rani/scripts/start.py
 ```
-Then run `python3 install.py --doctor` and take care of anything marked `FIX`.
+Sessions that were already open keep the old guard hook, so ask the user to restart those of Rani and the workers after an update. Then run `python3 install.py --doctor` and take care of anything marked `FIX`.
 
 `errors` in `status` must be empty. If the font hasn't changed: `herdr-app do app.restart`. Skip `forge.py` if neither GitHub nor GitLab is used. `herdr-app` or `hc` not on PATH? Try `~/.local/bin/`.
 
@@ -88,4 +88,5 @@ Report what was installed, what was skipped, and what failed. Give a first examp
 ## Changing this repo
 - Tests: `python3 -m unittest discover -s tests`. Mod: `herdr-app check herdr/mods/rani` (needs `local.js`, which the installer writes, so check the installed copy).
 - Don't commit `config.json`, `profiles.json`, `data/`, `gh/`, or personal addresses and names. Use made-up examples such as `acme.example`.
+- The guard asks before an agent changes Rani's folders, `~/.claude*`, Herdr's folder or LaunchAgents, or runs `install.py` for real (`--dry-run`, `--check` and `--doctor` are free). Places are in `rani/scripts/places.py`; every guard change needs a test for what must be held and for what must still pass.
 - New adapter: see the Adapters section in the README.

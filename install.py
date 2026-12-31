@@ -54,7 +54,7 @@ def scripts(rani):
     script = lambda name: f"python3 -I {shlex.quote(os.path.join(rani, 'scripts', name))}"
     hook = lambda command, seconds, **match: [{**match, "hooks": [{"type": "command", "command": command, "timeout": seconds}]}]
     # Only exit code 2 blocks a call, so any failure to start the guard is turned into one.
-    guard = hook(script("guard.py") + " || exit 2", 30, matcher="Bash|Monitor|PowerShell|mcp__.*")
+    guard = hook(script("guard.py") + " || exit 2", 30, matcher="Bash|Monitor|PowerShell|Edit|MultiEdit|Write|NotebookEdit|mcp__.*")
     files[os.path.join(rani, "rani-settings.json")] = dump({"hooks": {"PreToolUse": guard}})
     files[os.path.join(rani, "worker-settings.json")] = dump({"hooks": {"PreToolUse": guard, "PermissionRequest": hook(script("izin.py"), 5)}})
     return files
@@ -137,6 +137,8 @@ def doctor(home, state):
     hook = json.loads(want[os.path.join(rani, "rani-settings.json")])["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
     ask = lambda command: run("/bin/sh", "-c", hook, input=json.dumps({"tool_name": "Bash", "cwd": rani, "tool_input": {"command": command}}))
     add('"ask"' in ask("git push origin main").stdout and not ask("git status").stdout, "outbound action guard works", "run python3 install.py; without it Rani and the workers can't run commands")
+    edit = run("/bin/sh", "-c", hook, input=json.dumps({"tool_name": "Write", "cwd": rani, "tool_input": {"file_path": os.path.join(rani, "scripts", "guard.py")}})).stdout
+    add('"ask"' in edit, "the guard protects its own files", "run python3 install.py, then open new sessions")
     app = find("herdr-app")
     if app and home == full("~/.config/herdr-app"):
         r = run(app, "check", os.path.join(home, "mods", "rani")); add(r.returncode == 0, "Rani mod passes Herdr's check", (r.stdout + r.stderr).strip()[:300])

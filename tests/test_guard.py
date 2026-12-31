@@ -185,7 +185,8 @@ APART = ["git log \\\n  --oneline \\\n  -5", 'docker run --rm \\\n  -v "$PWD":/w
          "gh pr list \\\n  --json title \\\n  --jq '.[].title'", "curl -s \\\n  https://a.example \\\n  -o x"]
 
 
-class Guard(Base):
+class Hooked(Base):
+    """An installed guard, a repo with a worker's worktree, and ways to ask it."""
     def setUp(self):
         super().setUp(); self.install()
         self.repo, self.tree = os.path.join(self.tmp, "repo"), os.path.join(self.tmp, "repo", ".claude", "worktrees", "a")
@@ -204,16 +205,22 @@ class Guard(Base):
         if r.returncode: return r.returncode
         return json.loads(r.stdout)["hookSpecificOutput"]["permissionDecision"] if r.stdout else None
 
-    def lists(self):
-        """Judge many commands in one process; the hook itself is checked in the other tests."""
-        code = "import sys, json; sys.path.insert(0, sys.argv[1]); import guard; print(json.dumps([guard.judge({'tool_name': 'Bash', 'cwd': sys.argv[2], 'tool_input': {'command': c}}) for c in json.load(sys.stdin)]))"
-        out = lambda items: json.loads(self.run_py("-c", code, os.path.join(self.rani, "scripts"), self.tmp, stdin=json.dumps(items)))
-        return out(HOLD + JOINED), out(PASS + APART)
+    def judged(self, calls, cwd=None, session="rani"):
+        """Judge many calls in one process; the hook itself is checked in the other tests. A call is a command, or (tool, input)."""
+        code = "import sys, json; sys.path.insert(0, sys.argv[1]); import guard; print(json.dumps([guard.judge(d) for d in json.load(sys.stdin)]))"
+        calls = [("Bash", {"command": c}) if isinstance(c, str) else c for c in calls]
+        return json.loads(self.run_py("-c", code, os.path.join(self.rani, "scripts"), stdin=json.dumps([{"tool_name": t, "session_id": session, "cwd": cwd or self.tmp, "tool_input": i} for t, i in calls])))
+
+    def check(self, held, passed, **k):
+        why = self.judged([*held, *passed], **k)
+        self.assertEqual([c for c, w in zip(held, why) if not w], [], "must be held")
+        self.assertEqual([(c, w) for c, w in zip(passed, why[len(held):]) if w], [], "must pass")
+
+
+class Guard(Hooked):
 
     def test_commands(self):
-        held, passed = self.lists()
-        self.assertEqual([c for c, why in zip(HOLD + JOINED, held) if not why], [], "must be held")
-        self.assertEqual([(c, why) for c, why in zip(PASS + APART, passed) if why], [], "must pass")
+        self.check(HOLD + JOINED, PASS + APART)
 
     def test_unreadable_is_held_without_a_second_check(self):
         deny = self.hook.replace(" || exit 2", " --deny a || exit 2")
@@ -225,7 +232,7 @@ class Guard(Base):
         self.assertEqual(self.ask(raw="bukan json"), 2)
         self.put("rani ku/data/tracker.json", "rusak"); self.assertEqual(self.ask("git status"), 2)
         os.remove(os.path.join(self.rani, "scripts", "guard.py")); self.assertEqual(self.ask("git status"), 2)
-        self.assertEqual(json.loads(self.get("rani ku/rani-settings.json"))["hooks"]["PreToolUse"][0]["matcher"], "Bash|Monitor|PowerShell|mcp__.*")
+        self.assertEqual(json.loads(self.get("rani ku/rani-settings.json"))["hooks"]["PreToolUse"][0]["matcher"], "Bash|Monitor|PowerShell|Edit|MultiEdit|Write|NotebookEdit|mcp__.*")
 
     def test_worker_pushes_only_its_own_branch(self):
         mine = lambda c, **k: self.ask(c, session="s1", **{"cwd": self.tree, **k})

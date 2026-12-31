@@ -1,10 +1,11 @@
 """PreToolUse hook: hold actions that reach beyond this computer until the user approves them.
 
-It reads shell commands and MCP tool names. This is a fence for agents that make mistakes, not a sandbox for programs that hide on purpose.
+It reads shell commands, the files that tools and commands change, and MCP tool names. This is a fence for agents that make mistakes, not a sandbox for programs that hide on purpose.
 What it can't be sure about is held too. A worker may push normally to its own branch.
 """
 import json, os, re, shlex, signal, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import places
 
 # Words that make a command worth a question when the guard can't read it.
 OUTWARD = re.compile(r"(?i)(?<![a-z])(?:push|publish|deploy|release|merge|send|send-email|upload|post|put|patch|delete|mutation|comment|approve|gh|glab|curl|wget|ssh|scp|sftp|rsync|rclone|mail|mattermost|slack|kubectl|terraform|aws|gcloud)(?![a-z])")
@@ -31,6 +32,7 @@ LOCAL = re.compile(r"^(?:[a-z][a-z0-9+.-]*://)?(?:[^/@]*@)?(?:localhost|127\.\d+
 MCP_READ = {"get", "list", "read", "search", "find", "fetch", "view", "query", "describe", "whoami", "status", "check", "show", "lookup", "inspect", "resolve", "unread", "count", "download", "export", "preview", "screenshot", "help", "guide"}
 
 
+FILE_TOOLS = {"Edit", "MultiEdit", "Write", "NotebookEdit", "Create", "ApplyPatch"}  # the last two are Droid's
 LIMIT = 20  # seconds. The hook may take 30, and one that takes longer lets the call through; so stop well before that and ask.
 
 
@@ -189,26 +191,53 @@ def nested(text):
         elif not single and (text.startswith("$(", i) or not double and text[i:i + 2] in ("<(", ">(")):
             depth, j = 1, i + 2
             while j < len(text) and depth: depth += {"(": 1, ")": -1}.get(text[j], 0); j += 1
-            found.append(text[i + 2:j if depth else j - 1]); out += [text[last:i], "$_"]; i = j - 1; last = j
+            inner = text[i + 2:j if depth else j - 1]
+            found.append(inner); out += [text[last:i], "$_mktemp" if re.fullmatch(r"\s*mktemp(?:\s+-[dqu]+)*\s*", inner) else "$_"]; i = j - 1; last = j
         i += 1
     return found, "".join(out) + text[last:]
 
 
+OPERATOR = re.compile(r"&>>|&>|>>|>\||>&|<<<|<<-?|<>|<&|<|>|;;&?|;&|\|\||\|&|&&|[;|&()]")
+MARK = {c: chr(0xE000 + i) for i, c in enumerate(";|&()<>")}
+UNMARK = {ord(v): k for k, v in MARK.items()}
+
+
+def quoted(text):
+    """The text with operators that are quoted or escaped replaced by stand-ins, so `grep '>' x` isn't taken for writing to x."""
+    out, quote, i = [], "", 0
+    while i < len(text):
+        c = text[i]
+        if c == "\\" and quote != "'":
+            out.append(c + MARK.get(text[i + 1:i + 2], text[i + 1:i + 2])); i += 2; continue
+        if c in "'\"" and quote in ("", c): quote = "" if quote else c
+        out.append(MARK.get(c, c) if quote else c); i += 1
+    return "".join(out)
+
+
 def split(text):
-    """Simple commands as (words, piped_into)."""
-    lex = shlex.shlex(text, posix=True, punctuation_chars=";|&()<>")
+    """Simple commands as (words, piped_into, files it writes to)."""
+    lex = shlex.shlex(quoted(text), posix=True, punctuation_chars=";|&()<>")
     lex.whitespace_split, lex.commenters = True, ""
-    out, cur, piped, skip = [], [], False, False
-    for w in lex:
-        if skip: skip = False; continue
-        if w and set(w) <= set(";|&()"):
-            if cur: out.append((cur, piped))
-            cur, piped = [], w in ("|", "|&")
-        elif w and set(w) <= set("<>&|") and set(w) & set("<>"):
-            if cur and cur[-1].isdigit(): cur.pop()
-            skip = True
-        else: cur.append(w)
-    if cur: out.append((cur, piped))
+    out, cur, files, piped, skip = [], [], [], False, ""
+    def end():
+        nonlocal cur, files
+        if cur or files: out.append((cur, piped, files))
+        cur, files = [], []
+    for raw in lex:
+        w = raw.translate(UNMARK)
+        if skip:
+            if raw == w and set(w) <= set(";|&()<>") and w: skip = ""  # nothing after the redirect
+            else:
+                if skip not in ("<", "<<", "<<-", "<<<", "<&", "quoted") and not re.fullmatch(r"\d+-?|-", w) and cur[:1] != ["[["]: files.append(w)
+                skip = ""; continue
+        if not w or not set(w) <= set(";|&()<>"): cur.append(w); continue
+        for op in OPERATOR.findall(w):
+            if set(op) & set("<>"):
+                if cur and cur[-1].isdigit(): cur.pop()
+                skip = op if raw == w else "quoted"
+            else:
+                end(); piped = op in ("|", "|&"); skip = ""
+    end()
     return out
 
 
@@ -223,7 +252,7 @@ def options(args, valued=()):
 
 
 class Guard:
-    def __init__(self, cwd, worker=None, strict=False): self.cwd, self.worker, self.strict, self.depth, self.whole, self.bare, self.known, self.simple = cwd, worker, strict, 0, "", False, None, False
+    def __init__(self, cwd, worker=None, strict=False): self.cwd, self.worker, self.strict, self.depth, self.whole, self.bare, self.known, self.simple, self.vars = cwd, worker, strict, 0, "", False, None, False, {}
 
     def seen(self): return self.whole + "\n" + joined(self.whole)
 
@@ -233,10 +262,21 @@ class Guard:
         """Claude's own permission check still judges what passes here; agents without one stay strict."""
         if self.strict or OUTWARD.search(self.seen()): raise Ask(why)
 
+    def own_tree(self): return self.worker["worktree"] if self.worker else None
+
+    def writes(self, words, whole=False):
+        """Hold a change to the guard itself, Claude's settings and the like."""
+        for x in words:
+            paths = places.resolve(x, self.cwd, self.vars)
+            if paths is None and places.mentioned(self.seen()): raise Ask(f"may change Claude's settings or Rani's files ({x})")
+            for p in paths or []:
+                why = places.protected(p, self.own_tree(), whole)
+                if why: raise Ask(f"changes {why} ({os.path.basename(p.rstrip('/'))})")
+
     def shell(self, text, cwd=None):
         if not self.depth:  # Read it twice: line by line, and as the shell does. What either reading holds is held.
             start = self.cwd
-            for self.simple in (True, False): self.cwd = start; self.read(text, cwd)
+            for self.simple in (True, False): self.cwd, self.vars = start, {}; self.read(text, cwd)
         else: self.read(text, cwd)
 
     def read(self, text, cwd):
@@ -258,15 +298,24 @@ class Guard:
         except ValueError:  # an apostrophe in a comment is the usual cause
             try: commands = split(lines(re.sub(r"(?m)(^|\s)#.*$", "", plain)) if self.simple else plain)
             except ValueError: self.unsure("the quoting in this command can't be read"); commands = []
-        for words, piped in commands: self.command(words, piped, bodies, text)
+        for words, piped, files in commands:
+            self.writes(files)
+            self.command(words, piped, bodies, text)
         if self.depth > 1: self.cwd = before
         self.depth -= 1
 
     def code(self, text):
         if risky(re.sub(r"""["',\[\]()]+""", " ", text)): raise Ask("this code runs an outbound action")
 
+    def inline(self, text):
+        """Code written in the command itself."""
+        self.code(text)
+        why = places.code_changes(text, self.cwd, self.own_tree())
+        if why: raise Ask(f"this code changes {why}")
+
     def command(self, words, piped=False, bodies=(), text=""):
-        env = {}
+        env, fed = {}, False
+        if words[:1] == ["for"] and words[2:3] == ["in"]: self.vars[words[1]] = "{" + ",".join(words[3:]) + "}" if len(words) > 4 else "".join(words[3:])
         while words:
             if words[0] in WORDS: words = words[1:]; continue
             m = re.match(r"([A-Za-z_]\w*)\+?=(.*)", words[0], re.S)
@@ -274,6 +323,7 @@ class Guard:
                 env[m[1]] = m[2]; words = words[1:]; continue
             name = os.path.basename(words[0])
             if name not in WRAP: break
+            fed |= name == "xargs"
             rest, valued = words[1:], WRAP[name]
             # These drop the session's environment, and with it the profile's GitHub login.
             if name in ("sudo", "doas"): self.bare = True
@@ -292,11 +342,17 @@ class Guard:
             if name in ("timeout", "gtimeout") and rest: rest = rest[1:]
             if name == "rtk" and rest[:1] == ["proxy"]: rest = rest[1:]
             words = rest
+        if not words or words[0] in ("export", "declare", "typeset", "local", "readonly"):
+            self.vars.update({k: v for k, eq, v in (x.partition("=") for x in words[1:]) if eq} if words else env)
         if not words: return
         own_action(words)
+        if places.installs(words, self.cwd, self.vars): raise Ask("installs or removes Rani's files, the guard included")
         name, args = os.path.basename(words[0]), words[1:]
         if "$" in words[0]: return self.unsure("the program's name is only known when it runs")
         base = re.sub(r"[\d.]+$", "", name)
+        files, whole = places.written(name, args, lambda x: any(map(os.path.isdir, places.resolve(x, self.cwd, self.vars) or [])))
+        self.writes(files, whole)
+        if fed and (name.lower() in places.ALL | places.LAST or files) and places.mentioned(self.seen()): raise Ask("may change Claude's settings or Rani's files")
         if name == "cd" or name == "pushd":
             to = (options(args) or ["~"])[0]
             self.cwd = os.path.normpath(os.path.join(self.cwd, os.path.expanduser(to))) if self.cwd and not re.search(r"[$`*?]", to) and to != "-" else None
@@ -305,8 +361,9 @@ class Guard:
         elif base in CODE and not (base == "bun" and args[:1] and args[0] in ("run", "publish", "x")):
             if "-m" in args and base == "python": return self.command(args[args.index("-m") + 1:])
             for i, x in enumerate(args):
-                if x in ("-c", "-e", "-p", "-r", "--eval", "--print", "eval") and args[i + 1:]: self.code(args[i + 1])
-            if not options(args) or "-" in args: self.code("\n".join(bodies) + (text if piped else ""))
+                if x in ("-c", "-e", "-p", "-r", "--eval", "--print", "eval") and args[i + 1:]: self.inline(args[i + 1])
+            if "<<<" in text: self.inline(text)
+            if not options(args) or "-" in args: self.inline("\n".join(bodies) + (text if piped else ""))
             else: self.file(options(args)[0], self.code)
         elif name == "git": self.git(args, env)
         elif name in ("gh", "glab"): self.forge(name, args)
@@ -336,8 +393,14 @@ class Guard:
             if SCRIPT.search(os.path.splitext(name)[0]): raise Ask(f"runs the script {name}")
             self.file(words[0], None)
         elif name == "find":
-            for flag in ("-exec", "-execdir", "-ok"):
-                if flag in args: self.command(args[args.index(flag) + 1:])
+            where = [x for x in args[:next((i for i, x in enumerate(args) if re.match(r"[-(!]", x) and x not in ("-H", "-L", "-P")), len(args))] if x[:1] != "-"] or ["."]
+            if "-delete" in args: self.writes(where, True)
+            self.writes([x for i, x in enumerate(args) if args[max(i - 1, 0)] in ("-fprint", "-fprint0", "-fls", "-fprintf")])
+            for flag in ("-exec", "-execdir", "-ok", "-okdir"):
+                if flag in args:
+                    rest = args[args.index(flag) + 1:]
+                    self.command(rest)
+                    if any("{}" in x for x in rest): self.command([y for x in rest for y in (where if x == "{}" else [x])])
 
     def run_shell(self, name, args, piped, bodies, text):
         for i, x in enumerate(args):
@@ -375,6 +438,8 @@ class Guard:
         if not args: return
         sub, rest = args[0], args[1:]
         if "$" in sub: raise Ask("the git command is only known when it runs")
+        if sub in places.GIT_WRITES and folder: self.writes([folder])
+        elif sub in ("clone", "worktree"): self.writes(options(rest)[1:])
         if any(x.lower().startswith("alias.") for x in odd): raise Ask("git uses a one-off alias")
         if sub == "push": self.push(folder, rest, odd)
         elif sub == "send-email" or (sub, rest[:1]) in (("subtree", ["push"]), ("lfs", ["push"]), ("svn", ["dcommit"]), ("p4", ["submit"])): raise Ask("sends commits to a server")
@@ -535,6 +600,14 @@ def judge(d, item=None):
         if tool.startswith("mcp__"):
             import core
             mcp(tool, core.CFG.get("local_mcp", []))
+        elif tool in FILE_TOOLS:
+            cwd = d.get("cwd") or os.getcwd()
+            for x in [given.get(k) for k in ("file_path", "notebook_path", "path")] + [f for v in given.values() if isinstance(v, str) and "*** " in v for f in places.patch_files(v)]:
+                why = x and places.protected(os.path.join(cwd, os.path.expanduser(x)))
+                if why:  # only now look up whose worktree this is
+                    w = worker_of(d.get("session_id"), item)
+                    why = places.protected(os.path.join(cwd, os.path.expanduser(x)), w and w["worktree"])
+                if why: raise Ask(f"changes {why} ({os.path.basename(x)})")
         elif tool in ("Bash", "Monitor", "PowerShell", "Execute") and given.get("command"):
             cwd = d.get("cwd") or os.getcwd()
             Guard(cwd, worker_of(d.get("session_id"), item), strict=bool(item)).shell(given["command"])
