@@ -54,7 +54,7 @@ class Install(Base):
         cfg = json.loads(self.get("rani ku/config.json"))
         self.assertEqual((cfg["max_workers"], cfg["repo_roots"], cfg["gitlab_hosts"], cfg["github"]), (3, ["~/kode"], ["gitlab.com"], False))
         once = self.get("claude/settings.json")
-        self.assertIn("0 file ditulis", self.install("--statusline"))
+        self.assertIn("0 files written", self.install("--statusline"))
         self.assertEqual(json.loads(self.get("rani ku/config.json")), cfg); self.assertEqual(self.get("claude/settings.json"), once)
         # the wrapped status line still prints the old one, and records the session
         cmd = json.loads(once)["statusLine"]["command"].replace("python3", f"'{sys.executable}'", 1)
@@ -95,14 +95,14 @@ class Install(Base):
         self.put("rani ku/config.json", json.dumps({"max_workers": 7})); self.install(); self.assertEqual((cfg()["laptop"], cfg()["max_workers"]), ("auto", 7))
 
     def test_doctor(self):
-        self.assertIn("PERLU template terpasang", self.run_py(os.path.join(ROOT, "install.py"), "--herdr-home", self.herdr, "--doctor", ok=False))
+        self.assertIn("FIX   template installed", self.run_py(os.path.join(ROOT, "install.py"), "--herdr-home", self.herdr, "--doctor", ok=False))
         self.install("--repo-root", self.tmp); before = [(f, os.path.getmtime(f)) for f in self.files() if "__pycache__" not in f]
         doctor = lambda: self.run_py(os.path.join(ROOT, "install.py"), "--herdr-home", self.herdr, "--doctor", ok=None)
         out = doctor(); self.assertEqual(before, [(f, os.path.getmtime(f)) for f in self.files() if "__pycache__" not in f])
-        for line in ("file lengkap", "sama dengan versi", "folder repo", "pengaman aksi keluar bekerja"): self.assertIn("ok    " + line, out)
+        for line in ("all files present", "same as the version", "repo folders", "outbound action guard works"): self.assertIn("ok    " + line, out)
         self.put("rani ku/CLAUDE.md", "aturanku"); os.remove(os.path.join(self.rani, "scripts", "guard.py"))
-        out = doctor(); self.assertIn("PERLU file lengkap", out); self.assertIn("PERLU pengaman", out); self.assertIn("CLAUDE.md", out)
-        self.put("rani ku/config.json", "{rusak"); self.assertIn("PERLU config.json terbaca", doctor())
+        out = doctor(); self.assertIn("FIX   all files present", out); self.assertIn("FIX   outbound action guard", out); self.assertIn("CLAUDE.md", out)
+        self.put("rani ku/config.json", "{rusak"); self.assertIn("FIX   config.json is readable", doctor())
 
     def test_edited_file_is_backed_up_on_update(self):
         self.install(); self.put("rani ku/CLAUDE.md", "aturanku")

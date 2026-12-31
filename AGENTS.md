@@ -1,36 +1,36 @@
-# Panduan untuk agent: pasang template Rani
+# Guide for agents: installing the Rani template
 
-Kamu memasang template ini di komputer penggunamu. Kerjakan berurutan. Pakai bahasa pengguna.
+You are installing this template on your user's computer. Work through the steps in order. Speak the user's language.
 
-## Batasan
-- Jangan meminta, membaca, menampilkan, atau menyimpan token, password, cookie, atau isi `.env`. Login (`gh auth login`, `glab auth login`, `mattermost login`) dikerjakan pengguna sendiri.
-- Jangan pakai `sudo`. Jangan menjawab dialog "Trust this folder?" untuk pengguna.
-- Memasang aplikasi yang kurang (Herdr, Claude Code, dan lain-lain) perlu persetujuan pengguna, dan hanya dari sumber resminya.
-- Jangan mengubah file di luar yang dikerjakan `install.py`.
+## Limits
+- Don't ask for, read, show, or store tokens, passwords, cookies, or the contents of `.env`. The user does the logins (`gh auth login`, `glab auth login`, `mattermost login`).
+- Don't use `sudo`. Don't answer the "Trust this folder?" dialog for the user.
+- Installing missing apps (Herdr, Claude Code, and so on) needs the user's approval, and only from their official source.
+- Don't change files other than the ones `install.py` handles.
 
-## 1. Cek kebutuhan
+## 1. Check the requirements
 ```bash
 python3 install.py --check
 ```
-Yang bertanda `KURANG` harus beres dulu. Herdr: https://github.com/herdrdev/herdr. Kalau `hc` atau folder `mods` belum ada, minta pengguna membuka aplikasi Herdr sekali sampai penyiapannya selesai.
+Anything marked `MISSING` has to be fixed first. Herdr: https://github.com/herdrdev/herdr. If `hc` or the `mods` folder doesn't exist yet, ask the user to open the Herdr app once and let it finish setting up.
 
-## 2. Tanya pengguna (sekali saja, gabungkan)
-1. Folder tempat repo-repo mereka (`--repo-root`, boleh lebih dari satu).
-2. GitHub, GitLab, keduanya, atau tidak? (`--github`, `--gitlab-host <host>`). Cek `gh auth status` / `glab auth status`; kalau belum login, minta pengguna login.
-3. Catat biaya dan limit Claude di board? (`--statusline`). Jelaskan: ini mengubah `statusLine` di `~/.claude/settings.json`; status line lama tetap tampil dan ada backup.
-4. Pakai Mattermost atau Slack? Kalau tidak, lewati langkah 5.
-5. Mau notifikasi walau jendela Herdr tertutup? Kalau tidak, lewati langkah 6.
+## 2. Ask the user (once, all together)
+1. The folder that holds their repos (`--repo-root`, can be more than one).
+2. GitHub, GitLab, both, or neither? (`--github`, `--gitlab-host <host>`). Check `gh auth status` / `glab auth status`; if they aren't logged in, ask the user to log in.
+3. Record Claude's cost and limits on the board? (`--statusline`). Explain: this changes `statusLine` in `~/.claude/settings.json`; the old status line still shows, and there is a backup.
+4. Do they use Mattermost or Slack? If not, skip step 5.
+5. Do they want notifications even when the Herdr window is closed? If not, skip step 6.
 
-Jangan tanya batas worker atau mode laptop: keduanya dipilih dari RAM. Sebutkan mode yang terpilih di akhir, dan cara menggantinya (`--laptop orang-have` atau `programmer-gaji-umr`).
+Don't ask about the worker limit or the laptop mode: both are picked from RAM. At the end, say which mode was picked and how to change it (`--laptop orang-have` for "Well-Off", or `programmer-gaji-umr` for "Minimum-Wage Programmer").
 
-## 3. Pasang
-Tunjukkan dulu apa yang akan berubah, lalu pasang dengan opsi yang sama tanpa `--dry-run`:
+## 3. Install
+Show what will change first, then install with the same options without `--dry-run`:
 ```bash
 python3 install.py --repo-root ~/code --github --dry-run
 ```
-Folder Rani bawaannya `~/rani` (`--rani-home` untuk folder lain). File lama yang berbeda dibackup ke `~/.config/herdr-app/backups/`.
+Rani's default folder is `~/rani` (`--rani-home` for another one). Existing files that differ are backed up to `~/.config/herdr-app/backups/`.
 
-## 4. Aktifkan dan cek
+## 4. Activate and check
 ```bash
 herdr-app check ~/.config/herdr-app/mods/rani
 herdr-app do layout.switch '{"name":"rani"}'
@@ -38,43 +38,43 @@ herdr-app status
 python3 -I ~/rani/scripts/forge.py refresh
 python3 -I ~/rani/scripts/start.py
 ```
-Setelah itu jalankan `python3 install.py --doctor` dan bereskan yang bertanda `PERLU`.
+Then run `python3 install.py --doctor` and take care of anything marked `FIX`.
 
-`errors` di `status` harus kosong. Kalau font belum berubah: `herdr-app do app.restart`. Lewati `forge.py` kalau GitHub dan GitLab tidak dipakai. `herdr-app` atau `hc` tidak ada di PATH? Coba `~/.local/bin/`.
+`errors` in `status` must be empty. If the font hasn't changed: `herdr-app do app.restart`. Skip `forge.py` if neither GitHub nor GitLab is used. `herdr-app` or `hc` not on PATH? Try `~/.local/bin/`.
 
-Lalu minta pengguna membuka tab **rani** dan menjawab dialog trust sendiri.
+Then ask the user to open the **rani** tab and answer the trust dialog themselves.
 
-## 5. Adapter (opsional)
-**Mattermost.** Butuh CLI [mattermost-agent](https://github.com/egagofur/Mattermost-Agent) terpasang dan pengguna sudah `mattermost login`.
+## 5. Adapters (optional)
+**Mattermost.** Needs the [mattermost-agent](https://github.com/egagofur/Mattermost-Agent) CLI installed, and the user must have run `mattermost login`.
 ```bash
 python3 -I ~/rani/scripts/adapter.py check mattermost
-python3 -I ~/rani/scripts/adapter.py enable mattermost --set url=https://chat.contoh.com
+python3 -I ~/rani/scripts/adapter.py enable mattermost --set url=https://chat.example.com
 python3 -I ~/rani/scripts/adapter.py refresh mattermost
 ```
-Melepasnya: `adapter.py disable mattermost`.
+To remove it: `adapter.py disable mattermost`.
 
-**Slack.** Ikuti `~/rani/adapters/slack/GUIDE.md`. Pengguna sendiri yang membuat app Slack dan menyimpan tokennya, di terminalnya sendiri. Jangan meminta tokennya dan jangan menjalankan `token_command`. Sesudah itu:
+**Slack.** Follow `~/rani/adapters/slack/GUIDE.md`. The user creates the Slack app and stores its token, in their own terminal. Don't ask for the token and don't run `token_command`. After that:
 ```bash
 python3 -I ~/rani/scripts/adapter.py check slack
 python3 -I ~/rani/scripts/adapter.py enable slack
 ```
 
-## 6. Notifikasi (opsional, macOS)
+## 6. Notifications (optional, macOS)
 ```bash
 python3 -I ~/rani/scripts/notify.py test
 python3 -I ~/rani/scripts/notify.py enable
 python3 -I ~/rani/scripts/notify.py status
 ```
-Tanya dulu apakah notifikasi `test` benar-benar muncul di layar. Kalau tidak, minta pengguna mengizinkan Script Editor di System Settings > Notifications.
+Before enabling, ask whether the `test` notification really appeared on screen. If not, ask the user to allow Script Editor in System Settings > Notifications.
 
-## 7. Tutup
-Laporkan yang terpasang, yang dilewati, dan yang gagal. Beri contoh pertama untuk tab rani: `jalankan worker untuk project <nama repo>`. Kalau pengguna ingin melihat tampilannya dulu, tawarkan `python3 -I ~/rani/scripts/demo.py on`, dan `off` untuk menghapus contohnya.
+## 7. Wrap up
+Report what was installed, what was skipped, and what failed. Give a first example for the rani tab: `start a worker for project <repo name>`. If the user wants to see the screens first, offer `python3 -I ~/rani/scripts/demo.py on`, and `off` to remove the samples.
 
-## Perbarui dan lepas
-- Perbarui: `git pull --ff-only`, lalu `python3 install.py`. Config dan data tetap. Jalankan juga setelah Herdr diperbarui.
-- Lepas: `python3 install.py --uninstall`. Folder Rani berisi config dan data tetap ada; hapus hanya kalau pengguna minta.
+## Update and remove
+- Update: `git pull --ff-only`, then `python3 install.py`. Config and data stay. Also run it after Herdr is updated.
+- Remove: `python3 install.py --uninstall`. Rani's folder with the config and data stays; delete it only if the user asks.
 
-## Mengubah repo ini
-- Tes: `python3 -m unittest discover -s tests`. Mod: `herdr-app check herdr/mods/rani` (butuh `local.js` buatan installer, jadi cek hasil pasangnya).
-- Jangan commit `config.json`, `data/`, atau alamat dan nama milik pribadi.
-- Adapter baru: lihat bagian Adapter di README.
+## Changing this repo
+- Tests: `python3 -m unittest discover -s tests`. Mod: `herdr-app check herdr/mods/rani` (needs `local.js`, which the installer writes, so check the installed copy).
+- Don't commit `config.json`, `data/`, or personal addresses and names.
+- New adapter: see the Adapters section in the README.
