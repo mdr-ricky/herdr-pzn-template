@@ -29,6 +29,8 @@ env -P /bin git push
 env --unknown git push
 env -S "git\\_push"
 env -- git push
+env -S 'X=1 #' git push
+env -C /x -S "git push"
 sudo -nu me git push
 sudo --user me git push
 exec -la x git push

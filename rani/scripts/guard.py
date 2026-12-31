@@ -49,9 +49,12 @@ def skip(option, valued):
     return 1
 
 
+GH_VAR = re.compile(r"(?:GH|GITHUB)_[A-Z_]*(?:TOKEN|CONFIG_DIR|HOST)")
+
+
 def env_words(rest):
-    """What `env` runs, as (words, whether it starts from an empty environment). An option it doesn't know is asked about."""
-    bare = False
+    """What `env` runs, as (words, whether gh's settings are dropped, folder it changes to). An option it doesn't know is asked about."""
+    bare, folder = False, None
     while rest and rest[0].startswith("-"):
         x, rest = rest[0], rest[1:]
         if x == "--": break
@@ -61,16 +64,20 @@ def env_words(rest):
         if m:
             bare |= "i" in m[1]
             if not m[2]: continue
-            split, value, eq = m[2] == "S", m[3], m[3]
-        elif name in ("--unset", "--chdir", "--argv0", "--split-string"): split = name == "--split-string"
+            option, value, eq = m[2], m[3], m[3]
+        elif name in ("--unset", "--chdir", "--argv0", "--split-string"): option = {"--unset": "u", "--chdir": "C", "--argv0": "a", "--split-string": "S"}[name]
         elif name in ("--null", "--debug", "--help", "--version", "--block-signal", "--default-signal", "--ignore-signal", "--list-signal-handling"): continue
         else: raise Ask(f"env has an option the guard doesn't know ({name})")
         if not eq: value, rest = "".join(rest[:1]), rest[1:]
-        if split:
-            if "\\" in value or "$" in value: raise Ask("env splits a text the guard can't read")
+        if option == "u" and GH_VAR.fullmatch(value): bare = True
+        if option == "C":
+            if not value or re.search(r"[$`*?]", value): raise Ask("env changes to a folder the guard can't read")
+            folder = os.path.join(folder or "", os.path.expanduser(value))
+        if option == "S":
+            if re.search(r"[\\$#]", value): raise Ask("env splits a text the guard can't read")
             rest = shlex.split(value) + rest
     if rest and rest[0].startswith("-"): raise Ask("env runs something the guard can't read")
-    return rest, bare
+    return rest, bare, folder
 
 
 def own_action(words):
@@ -188,13 +195,20 @@ class Guard:
         while words:
             if words[0] in WORDS: words = words[1:]; continue
             m = re.match(r"([A-Za-z_]\w*)\+?=(.*)", words[0], re.S)
-            if m: env[m[1]] = m[2]; words = words[1:]; continue
+            if m:
+                if GH_VAR.fullmatch(m[1]): self.bare = True
+                env[m[1]] = m[2]; words = words[1:]; continue
             name = os.path.basename(words[0])
             if name not in WRAP: break
             rest, valued = words[1:], WRAP[name]
             # These drop the session's environment, and with it the profile's GitHub login.
             if name in ("sudo", "doas"): self.bare = True
-            if name == "env": rest, bare = env_words(rest); self.bare |= bare
+            if name == "env":
+                rest, bare, folder = env_words(rest); self.bare |= bare
+                if folder:  # only for this one command
+                    before, self.cwd = self.cwd, os.path.normpath(os.path.join(self.cwd or "/", folder)) if self.cwd or os.path.isabs(folder) else None
+                    try: return self.command([*(f"{k}={v}" for k, v in env.items()), *rest], piped, bodies, text)
+                    finally: self.cwd = before
             if name == "command" and rest[:1] and rest[0] in ("-v", "-V"): return
             if name == "mise" or name == "direnv" or name == "op": rest = rest[rest.index("--") + 1:] if "--" in rest else rest[1:]
             while name != "env" and rest and rest[0].startswith("-"):
@@ -207,6 +221,7 @@ class Guard:
         if not words: return
         own_action(words)
         name, args = os.path.basename(words[0]), words[1:]
+        if name in ("export", "unset", "declare", "typeset", "readonly", "local", "read") and any(GH_VAR.match(x) for x in args): self.bare = True
         if "$" in words[0]: return self.unsure("the program's name is only known when it runs")
         base = re.sub(r"[\d.]+$", "", name)
         if name == "cd" or name == "pushd":
@@ -305,6 +320,7 @@ class Guard:
         if "--help" in args or "-h" in args or "--dry-run" in args or "-n" in args: return
         w = self.worker
         if not w: raise Ask("pushes to a git server")
+        if self.bare: raise Ask("pushes without this session's settings")
         if folder and re.match(r"https?://", git_out(folder, "remote", "get-url", "--push", "origin")): self.account()  # git may borrow gh's login
         branch, tree = w["branch"], os.path.realpath(w["worktree"])
         if odd or not folder or os.path.realpath(git_out(folder, "rev-parse", "--show-toplevel") or "/") != tree: raise Ask("pushes from outside this worker's worktree")
@@ -325,9 +341,9 @@ class Guard:
         import accounts, core
         want, env = core.CFG["account"]["github"], core.gh_env()
         if not want: return None
+        if re.search(r"\b(?:GH|GITHUB)_[A-Z_]*(?:TOKEN|CONFIG_DIR|HOST)\b", self.whole): raise Ask(f"chooses its own GitHub login instead of {want}")
         if self.bare: raise Ask(f"runs without this session's settings, so gh may not use {want}")
         if self.known: return want
-        if re.search(r"\b(?:GH|GITHUB)_[A-Z_]*(?:TOKEN|CONFIG_DIR|HOST)\b", self.whole): raise Ask(f"chooses its own GitHub login instead of {want}")
         if any(os.environ.get(k, "") != v for k, v in env.items()): raise Ask(f"this session does not use the profile's GitHub login ({want}); it was started before that was set")
         wrong = accounts.github_problem()
         if wrong: raise Ask(core.short(wrong, 400))
@@ -357,7 +373,7 @@ class Guard:
         """One picture from the worker's own worktree, uploaded to its own GitLab project. It shows up nowhere until an MR or comment links it."""
         w, form = self.worker, [x for x in args if x.startswith("file=@")]
         rest = [x for x in args if x not in form]
-        if name != "glab" or not w or not self.cwd or len(form) != 1 or re.search(r"(?i)\b(?:GITLAB|GLAB|GIT)_\w+=", self.whole): return False
+        if name != "glab" or not w or self.bare or not self.cwd or len(form) != 1 or re.search(r"(?i)\b(?:GITLAB|GLAB|GIT)_\w+=", self.whole): return False
         if sorted(rest) not in (sorted(["api", flag, "POST", f"projects/{id}/uploads", "--form"]) for flag in ("--method", "-X") for id in (":fullpath", ":id")): return False
         if rest[rest.index("POST") - 1] not in ("--method", "-X") or args[args.index(form[0]) - 1] != "--form": return False
         tree, path = os.path.realpath(w["worktree"]), form[0][6:]
