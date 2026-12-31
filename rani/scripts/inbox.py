@@ -1,4 +1,4 @@
-"""Inbox Bos: hal yang perlu dibalas, direview, diputuskan, atau dikerjakan."""
+"""The Boss's Inbox: things to answer, review, decide, or do."""
 import argparse, json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import core
@@ -12,24 +12,24 @@ def link(value):
     label, sep, url = value.rpartition("=http")
     url = "http" + url if sep else value
     if not url.startswith(("http://", "https://")):
-        raise argparse.ArgumentTypeError("link harus 'Label=https://...'")
+        raise argparse.ArgumentTypeError("link must be 'Label=https://...'")
     return {"label": label or url, "url": url}
 
 
 def get(store, id):
     if id not in store["items"]:
-        raise SystemExit(f"Inbox {id} tidak ada")
+        raise SystemExit(f"Inbox {id} does not exist")
     return store["items"][id]
 
 
 def message(it, head):
     out = [f"[Inbox {it['id']}] {head}",
-           f"Item: {it['title']} | {it['type']}, {it['urgency']} | dari {it['from']} | sumber {it['source']}"]
-    if it.get("ask"): out.append("Diminta: " + it["ask"])
-    if it.get("options"): out.append("Pilihan: " + " / ".join(it["options"]))
-    if it.get("links"): out.append("Link: " + " · ".join(f"{l['label']} {l['url']}" for l in it["links"]))
-    if it.get("related"): out.append("Terkait: " + it["related"])
-    out += [f"Detail lengkap: python3 -I scripts/inbox.py show {it['id']}", core.NOTE]
+           f"Item: {it['title']} | {it['type']}, {it['urgency']} | from {it['from']} | source {it['source']}"]
+    if it.get("ask"): out.append("Asked: " + it["ask"])
+    if it.get("options"): out.append("Options: " + " / ".join(it["options"]))
+    if it.get("links"): out.append("Links: " + " · ".join(f"{l['label']} {l['url']}" for l in it["links"]))
+    if it.get("related"): out.append("Related: " + it["related"])
+    out += [f"Full details: python3 -I scripts/inbox.py show {it['id']}", core.NOTE]
     return "\n".join(out)
 
 
@@ -40,9 +40,9 @@ def fields(p):
     p.add_argument("--source")
     p.add_argument("--ask")
     p.add_argument("--context")
-    p.add_argument("--related", help="id item tracker")
-    p.add_argument("--option", action="append", help="boleh berulang, mis. 'a: kerjakan sekarang'")
-    p.add_argument("--link", action="append", type=link, help="'Label=https://...', boleh berulang")
+    p.add_argument("--related", help="tracker item id")
+    p.add_argument("--option", action="append", help="repeatable, e.g. 'a: do it now'")
+    p.add_argument("--link", action="append", type=link, help="'Label=https://...', repeatable")
 
 
 def apply(it, a):
@@ -61,12 +61,12 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     s = p.add_subparsers(dest="cmd", required=True)
     a = s.add_parser("add"); a.add_argument("title"); fields(a)
-    a = s.add_parser("capture", help="catatan cepat dari Bos, lalu minta Rani melengkapi")
+    a = s.add_parser("capture", help="quick note from the Boss, then ask Rani to complete it")
     a.add_argument("title"); a.add_argument("--urgent", action="store_true"); a.add_argument("--note-only", action="store_true")
-    a = s.add_parser("update"); a.add_argument("id"); a.add_argument("--title"); a.add_argument("--now", help="status sekarang"); fields(a)
+    a = s.add_parser("update"); a.add_argument("id"); a.add_argument("--title"); a.add_argument("--now", help="current status"); fields(a)
     for name in ("show", "done", "drop"):
         s.add_parser(name).add_argument("id")
-    a = s.add_parser("send", help="kirim pesan Bos soal item ini ke Rani"); a.add_argument("id"); a.add_argument("text"); a.add_argument("--choice", action="store_true")
+    a = s.add_parser("send", help="send the Boss's message about this item to Rani"); a.add_argument("id"); a.add_argument("text"); a.add_argument("--choice", action="store_true")
     s.add_parser("list")
     a = p.parse_args()
 
@@ -80,12 +80,12 @@ def main():
         return
     if a.cmd == "send":
         it = get(core.read("inbox.json", EMPTY), a.id)
-        head = ("pilih: " if a.choice else "") + a.text
+        head = ("choose: " if a.choice else "") + a.text
         core.to_coordinator(message(it, head))
         with core.edit("inbox.json", EMPTY) as store:
             it = get(store, a.id)
             it["sent_at"] = core.now()
-            core.log(it, "sent", f"dikirim ke {core.CFG['name']}: " + core.short(head, 160))
+            core.log(it, "sent", f"sent to {core.CFG['name']}: " + core.short(head, 160))
         return
 
     with core.edit("inbox.json", EMPTY) as store:
@@ -99,7 +99,7 @@ def main():
             if a.cmd == "add":
                 apply(it, a)
             else:
-                it.update({"from": core.CFG["boss"], "source": "Chat · Herdr · Tangkap Cepat", "urgency": "urgent" if a.urgent else "normal"})
+                it.update({"from": core.CFG["boss"], "source": "Chat · Herdr · Quick Capture", "urgency": "urgent" if a.urgent else "normal"})
             core.log(it, "added", "added")
         else:
             it = get(store, a.id)
@@ -115,12 +115,12 @@ def main():
     print(it["id"])
 
     if a.cmd == "capture" and not a.note_only:
-        core.to_coordinator(f"[Inbox {it['id']}] lengkapi: {a.title}\nDetail lengkap: python3 -I scripts/inbox.py show {it['id']}")
+        core.to_coordinator(f"[Inbox {it['id']}] complete: {a.title}\nFull details: python3 -I scripts/inbox.py show {it['id']}")
         with core.edit("inbox.json", EMPTY) as store:
             it = get(store, it["id"])
-            it.update(sent_at=core.now(), now=core.CFG["name"] + " lagi melengkapi", now_at=core.now())
+            it.update(sent_at=core.now(), now=core.CFG["name"] + " is completing it", now_at=core.now())
             core.log(it, "now", it["now"])
-            core.log(it, "sent", f"dikirim ke {core.CFG['name']}: lengkapi")
+            core.log(it, "sent", f"sent to {core.CFG['name']}: complete")
 
 
 main()

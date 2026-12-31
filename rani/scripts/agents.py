@@ -1,4 +1,4 @@
-"""Agent yang bisa jadi worker: perintahnya dari config `agents`, pengamannya dari sini."""
+"""Agents that can be workers: their commands come from `agents` in the config, their guard from here."""
 import json, os, re, shlex, shutil, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import core
@@ -13,14 +13,14 @@ def pick(name, model=None):
     """(name, argv, model) of an agent that is configured and installed. No model = the agent's own default."""
     name = name or core.CFG["agent"]
     known = core.CFG["agents"]
-    if name not in known: raise SystemExit(f"Agent {name} tidak dikenal. Yang ada di config: {', '.join(known)}")
+    if name not in known: raise SystemExit(f"Unknown agent {name}. In the config: {', '.join(known)}")
     argv = known[name].get("argv")
-    if not argv or not all(isinstance(x, str) for x in argv): raise SystemExit(f"config agents.{name}.argv harus daftar kata, mis. [\"{name}\"]")
-    if not shutil.which(core.binary(argv[0])): raise SystemExit(f"Agent {name} belum terpasang: perintah {argv[0]} tidak ditemukan")
+    if not argv or not all(isinstance(x, str) for x in argv): raise SystemExit(f"config agents.{name}.argv must be a list of words, e.g. [\"{name}\"]")
+    if not shutil.which(core.binary(argv[0])): raise SystemExit(f"Agent {name} is not installed: command {argv[0]} not found")
     model = model or known[name].get("model")
-    if model and not re.fullmatch(r"[A-Za-z0-9][\w.:/\[\]-]*", str(model)): raise SystemExit(f"Nama model tidak dikenali: {model}")
+    if model and not re.fullmatch(r"[A-Za-z0-9][\w.:/\[\]-]*", str(model)): raise SystemExit(f"Model name not recognized: {model}")
     if model and name == "claude": argv = [*argv, "--model", model]
-    elif model and name != "droid" and not any("{model}" in x for x in argv): raise SystemExit(f"Model untuk {name} diatur lewat {{model}} di config agents.{name}.argv")
+    elif model and name != "droid" and not any("{model}" in x for x in argv): raise SystemExit(f"The model for {name} is set through {{model}} in config agents.{name}.argv")
     return name, argv, model
 
 

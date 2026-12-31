@@ -1,18 +1,18 @@
-"""Isi contoh untuk Inbox dan Kanban, supaya tampilannya bisa dilihat sebelum ada kerjaan. `off` menghapusnya lagi."""
+"""Sample content for the Inbox and Kanban, to see the screens before there is any work. `off` removes it again."""
 import argparse, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import core
 
 INBOX = [
-    ("decision", "today", "Tanggal rilis fitur kupon?", "Pilih tanggalnya supaya tim bisa siap-siap.", ["a: Kamis, sesudah uji coba", "b: Senin depan"]),
-    ("review", "normal", "Teks halaman bantuan sudah siap dibaca", "##### **Halaman bantuan versi 2**\n\nBaca sebentar, lalu setujui atau beri catatan.\n\n| Bagian | Status |\n|---|---|\n| Pembayaran | **Selesai** |\n| Pengiriman | Perlu dicek |\n\n[Lihat drafnya](https://example.com)", []),
-    ("todo", "normal", "Perpanjang domain toko-online", "Jatuh tempo bulan depan.", []),
+    ("decision", "today", "Release date for the coupon feature?", "Pick the date so the team can prepare.", ["a: Thursday, after the trial run", "b: Next Monday"]),
+    ("review", "normal", "The help page text is ready to read", "##### **Help page, version 2**\n\nHave a quick read, then approve it or leave notes.\n\n| Section | Status |\n|---|---|\n| Payment | **Done** |\n| Shipping | Needs a check |\n\n[See the draft](https://example.com)", []),
+    ("todo", "normal", "Renew the online-store domain", "Due next month.", []),
 ]
 ITEMS = [
-    ("queued", "build", "Rapikan pesan error saat checkout", "menunggu worker kosong", "", ""),
-    ("working", "build", "Tambah pencarian produk", "tes 14 dari 18 lolos, lanjut kasus kosong", "", ""),
-    ("needs_decision", "build", "Kirim ulang email struk", "nunggu Bos", "Kirim ulang otomatis 3 kali, atau cukup tombol manual? Saranku: otomatis 3 kali.", ""),
-    ("done", "ship", "Perbaiki total harga di keranjang", "", "", "Diskon sekarang dihitung sebelum ongkir. 6 tes baru, semua lolos."),
+    ("queued", "build", "Tidy up the checkout error messages", "waiting for a free worker", "", ""),
+    ("working", "build", "Add product search", "14 of 18 tests pass, empty results are next", "", ""),
+    ("needs_decision", "build", "Resend receipt emails", "waiting for the Boss", "Resend automatically 3 times, or is a manual button enough? I suggest 3 automatic retries.", ""),
+    ("done", "ship", "Fix the cart total", "", "", "The discount is now applied before shipping. 6 new tests, all passing."),
 ]
 
 
@@ -26,14 +26,14 @@ def main():
             if not on: continue
             if name == "inbox.json":
                 for n, (type, urgency, title, ask, options) in enumerate(INBOX, 1):
-                    store["items"][f"demo-{n}"] = {"id": f"demo-{n}", "title": "Contoh: " + title, "type": type, "urgency": urgency, "from": "Contoh", "source": "Contoh", "ask": ask, "context": "",
-                                                   "options": options, "links": [], "related": "", "status": "open", "now": "", "now_at": None, "sent_at": None, "created": t, "updated": t, "history": [{"at": t, "ev": "added", "text": "contoh"}]}
+                    store["items"][f"demo-{n}"] = {"id": f"demo-{n}", "title": "Sample: " + title, "type": type, "urgency": urgency, "from": "Sample", "source": "Sample", "ask": ask, "context": "",
+                                                   "options": options, "links": [], "related": "", "status": "open", "now": "", "now_at": None, "sent_at": None, "created": t, "updated": t, "history": [{"at": t, "ev": "added", "text": "sample"}]}
             else:
                 for n, (status, phase, title, next, decision, report) in enumerate(ITEMS, 1):
-                    it = store["items"][f"demo-{n}"] = {"id": f"demo-{n}", "title": "Contoh: " + title, "repo": "toko-online", "status": status, "phase": phase, "next": next, "decision": decision, "report": report,
-                                                        "created": t, "updated": t, "history": [{"at": t, "ev": "added", "text": "contoh"}]}
+                    it = store["items"][f"demo-{n}"] = {"id": f"demo-{n}", "title": "Sample: " + title, "repo": "online-store", "status": status, "phase": phase, "next": next, "decision": decision, "report": report,
+                                                        "created": t, "updated": t, "history": [{"at": t, "ev": "added", "text": "sample"}]}
                     if status == "done": it.update(closed_at=t, report_at=t)
-    print("Contoh dipasang. Hapus lagi: demo.py off" if on else "Contoh dihapus")
+    print("Samples added. Remove them again: demo.py off" if on else "Samples removed")
 
 
 main()

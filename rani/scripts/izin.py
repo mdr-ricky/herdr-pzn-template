@@ -1,4 +1,4 @@
-"""Hook PermissionRequest worker: catat waktu dan alat saja, tanpa isi perintah."""
+"""PermissionRequest hook for workers: records only the time and the tool, never the command."""
 import json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import core

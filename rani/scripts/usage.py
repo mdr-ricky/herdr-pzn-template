@@ -1,4 +1,4 @@
-"""Status line Claude Code: catat biaya, konteks, dan limit tiap sesi untuk board, lalu tampilkan status line."""
+"""Claude Code status line: records each session's cost, context, and limits for the board, then prints the status line."""
 import datetime, glob, json, os, re, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import core

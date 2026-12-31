@@ -1,4 +1,4 @@
-"""Mattermost lewat CLI mattermost-agent. Hanya membaca; login dan tokennya disimpan CLI itu, bukan di sini."""
+"""Mattermost through the mattermost-agent CLI. Read-only; that CLI keeps the login and token, not this file."""
 import json, re, shlex
 
 MAX_READS = 6  # each call can start a headless browser
@@ -7,7 +7,7 @@ MAX_READS = 6  # each call can start a headless browser
 def call(core, cfg, *args):
     r = core.sh([*shlex.split(cfg["command"]), "--json", *args], timeout=75)
     try: return json.loads(r.stdout)
-    except ValueError: raise RuntimeError(f"mattermost {args[0]}: " + core.short(r.stderr or r.stdout or "tidak ada jawaban", 160))
+    except ValueError: raise RuntimeError(f"mattermost {args[0]}: " + core.short(r.stderr or r.stdout or "no answer", 160))
 
 
 def title(core, text):
@@ -32,7 +32,7 @@ def fetch(cfg, state, waiting, core):
     for root, posts in threads.items():
         last = max(posts, key=lambda m: m["createAt"])
         where = names.get(last["channelId"])
-        rows.append({"key": "thread-" + root, "title": f"{last['username']}: {title(core, last['message']) or 'mention kamu'}", "from": last["username"],
+        rows.append({"key": "thread-" + root, "title": f"{last['username']}: {title(core, last['message']) or 'mentioned you'}", "from": last["username"],
                      "source": "Mattermost" + (f" · {where}" if where else ""), "ask": last["message"][:1500], "url": url(cfg, last["id"]),
                      "at": last["createAt"] / 1000, "answered": last["hasReplied"]})
 
@@ -55,11 +55,11 @@ def fetch(cfg, state, waiting, core):
         if new and not who:
             u = call(core, cfg, "user", last["userId"]); who = users[last["userId"]] = u.get("username") or u["user"]["username"]
         if who in skip: continue
-        rows.append({"key": "dm-" + channel, "title": f"{who}: {title(core, last['message']) or 'kirim lampiran'}", "from": who, "source": "Mattermost · DM",
+        rows.append({"key": "dm-" + channel, "title": f"{who}: {title(core, last['message']) or 'sent an attachment'}", "from": who, "source": "Mattermost · DM",
                      "ask": "\n".join(p["message"] for p in new[-5:])[:1500], "url": url(cfg, last["id"]), "at": last["createAt"] / 1000, "answered": not new})
     return rows
 
 
 def check(cfg, core):
     who = call(core, cfg, "whoami")
-    return "Mattermost siap, login sebagai " + (who.get("username") or who.get("user", {}).get("username") or "?")
+    return "Mattermost is ready, logged in as " + (who.get("username") or who.get("user", {}).get("username") or "?")

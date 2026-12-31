@@ -1,6 +1,6 @@
 {
   "title": "Slack",
-  "description": "Mention dan DM yang belum dibalas masuk ke Inbox. Butuh app internal Slack milikmu sendiri; caranya di GUIDE.md. Hanya membaca. Belum diuji dengan workspace sungguhan.",
+  "description": "Puts unanswered mentions and DMs in the Inbox. Needs your own internal Slack app; GUIDE.md shows how. Read-only. Not tested with a real workspace yet.",
   "defaults": {
     "enabled": false,
     "token_command": "",

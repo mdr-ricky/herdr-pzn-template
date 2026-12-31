@@ -39,18 +39,18 @@ class Agents(Base):
         self.start("a"); self.assertEqual(self.tab()["argv"][-1], "--strict-mcp-config")
         self.start("b", "--mcp"); self.assertNotIn("--strict-mcp-config", self.tab()["argv"])
         self.start("c", "--agent", "droid"); self.assertNotIn("--strict-mcp-config", self.tab()["argv"])
-        self.assertIn("Batas 3 worker penuh", self.start("d", ok=False))
+        self.assertIn("Worker limit reached (3)", self.start("d", ok=False))
 
     def test_rename(self):
         cfg = lambda: json.loads(self.get("rani ku/config.json"))["coordinator"]
-        for bad in ("w-x", "!!", "a" * 25): self.assertIn("Nama:", self.rani_py("name", "set", bad, ok=False))
-        self.env["RANI_IS"] = "working"; self.assertIn("lagi kerja", self.rani_py("name", "set", "Siti", ok=False)); self.env["RANI_IS"] = "idle"
-        self.start("a"); self.assertIn("Masih ada worker", self.rani_py("name", "set", "Siti", ok=False)); self.assertEqual(cfg(), "rani")
+        for bad in ("w-x", "!!", "a" * 25): self.assertIn("Name:", self.rani_py("name", "set", bad, ok=False))
+        self.env["RANI_IS"] = "working"; self.assertIn("is working", self.rani_py("name", "set", "Siti", ok=False)); self.env["RANI_IS"] = "idle"
+        self.start("a"); self.assertIn("are still running", self.rani_py("name", "set", "Siti", ok=False)); self.assertEqual(cfg(), "rani")
         os.remove(os.path.join(self.tmp, "tabs.json"))
         self.assertIn("Mbak Siti", self.rani_py("name", "set", "Mbak Siti")); self.assertEqual(cfg(), "mbak-siti")
         self.assertEqual(json.loads(self.get("renamed.txt")), {"id": "tb0", "name": "mbak-siti"})
-        self.assertEqual(self.get("sent.txt").splitlines(), ["t0|/rename mbak-siti", "t0|Mulai sekarang namamu Mbak Siti. Cukup balas ok."])
-        self.assertIn("Mbak Siti (sesi `mbak-siti`)", self.get("rani ku/data/name.md"))
+        self.assertEqual(self.get("sent.txt").splitlines(), ["t0|/rename mbak-siti", "t0|From now on your name is Mbak Siti. Just reply ok."])
+        self.assertIn("Your name is Mbak Siti (session `mbak-siti`)", self.get("rani ku/data/name.md"))
         self.rani_py("snapshot"); self.assertEqual(json.loads(self.get("rani ku/data/snapshot.json"))["config"]["name"], "Mbak Siti")
         self.install(); self.assertEqual(cfg(), "mbak-siti")  # an update keeps it
 
@@ -61,7 +61,7 @@ class Agents(Base):
         self.start("b", "--agent", "droid"); self.assertEqual(self.tab()["argv"][:4], ["droid", "--auto", "medium", "--settings"])  # a partial entry keeps the command
         self.assertEqual((model()["model"], self.item("b")["worker"]["model"]), ("deepseek-x", "deepseek-x")); self.assertIn("PreToolUse", model()["hooks"])
         self.start("c", "--agent", "droid", "--model", "lain-1"); self.assertEqual(model()["model"], "lain-1")
-        self.assertIn("{model}", self.start("d", "--agent", "agy", "--model", "x", ok=False)); self.assertIn("tidak dikenali", self.start("d", "--model=--yolo", ok=False))
+        self.assertIn("{model}", self.start("d", "--agent", "agy", "--model", "x", ok=False)); self.assertIn("not recognized", self.start("d", "--model=--yolo", ok=False))
 
     def test_droid(self):
         self.start("b", "--agent", "droid"); t, w = self.tab(), self.item("b")["worker"]
@@ -83,21 +83,21 @@ class Agents(Base):
         # only the worker's own report tells Rani
         self.rani_py("tracker", "progress", "b", "dari rani", "--report", "x"); self.assertFalse(os.path.exists(os.path.join(self.tmp, "sent.txt")))
         r = subprocess.run([sys.executable, "-I", os.path.join(self.rani, "scripts", "tracker.py"), "progress", "b", "selesai", "--decision", "pilih a atau b?"], cwd=w["worktree"], env=self.env, capture_output=True, text=True)
-        self.assertIn("Rani sudah diberi tahu", r.stdout); sent = self.get("sent.txt")
-        self.assertTrue(sent.startswith("t0|[Worker b] butuh keputusan")); self.assertIn("pilih a atau b?", sent)
+        self.assertIn("Rani has been told", r.stdout); sent = self.get("sent.txt")
+        self.assertTrue(sent.startswith("t0|[Worker b] needs a decision")); self.assertIn("pilih a atau b?", sent)
 
     def test_agy(self):
         self.start("c", "--agent", "agy"); t = self.tab()
         with open(t["argv"][4]) as f: rules = json.load(f)["permissions"]
         self.assertEqual(t["argv"][:4], ["agy", "--mode", "accept-edits", "--settings"]); self.assertIn("command(git push)", rules["ask"]); self.assertFalse(set(rules["ask"]) & set(rules["allow"]))
-        self.assertNotIn("boleh tanpa tanya", t["task"])
+        self.assertNotIn("without asking", t["task"])
 
     def test_config_agent_and_refusals(self):
-        self.assertIn("tidak dikenal", self.start("d", "--agent", "x", ok=False)); os.remove(os.path.join(self.tmp, ".local/bin/agy"))
+        self.assertIn("Unknown agent", self.start("d", "--agent", "x", ok=False)); os.remove(os.path.join(self.tmp, ".local/bin/agy"))
         self.env["PATH"] = "/usr/bin:/bin"
-        self.assertIn("belum terpasang", self.start("d", "--agent", "agy", ok=False)); self.assertFalse(os.path.exists(os.path.join(self.repo, ".claude")))
+        self.assertIn("is not installed", self.start("d", "--agent", "agy", ok=False)); self.assertFalse(os.path.exists(os.path.join(self.repo, ".claude")))
         cfg = json.loads(self.get("rani ku/config.json")); cfg.update(agent="lain"); cfg["agents"]["lain"] = {"argv": ["droid", "--di", "{worktree}", "{lain}"]}; self.put("rani ku/config.json", json.dumps(cfg))
-        self.assertIn("tidak ada pengaman", self.start("d")); self.assertEqual(self.tab()["argv"], ["droid", "--di", self.item("d")["worker"]["worktree"], "{lain}"])
+        self.assertIn("no outbound action guard", self.start("d")); self.assertEqual(self.tab()["argv"], ["droid", "--di", self.item("d")["worker"]["worktree"], "{lain}"])
 
 
 if __name__ == "__main__":

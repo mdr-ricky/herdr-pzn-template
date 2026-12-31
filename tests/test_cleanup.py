@@ -64,7 +64,7 @@ class Cleanup(Base):
         row = self.row(); self.assertFalse(row["safe"], row)
         text = self.rani_py("cleanup", "remove", "demo", ok=False)
         for w in words: self.assertIn(w, "\n".join(row["reasons"])); self.assertIn(w, text)
-        self.assertIn("tidak dihapus", text); self.assertEqual(before, self.state())
+        self.assertIn("was not removed", text); self.assertEqual(before, self.state())
         return row
 
     def removes(self, branch_gone):
@@ -78,7 +78,7 @@ class Cleanup(Base):
 
     def test_pushed_branch_is_kept_and_only_history_changes(self):
         self.wt("node_modules/x/.env", "contoh"); self.wt("dist/app.js"); self.wt(".venv/.gitignore", "*"); self.wt(".venv/bin/python")
-        text = self.rani_py("cleanup", "list"); self.assertIn("aman dihapus; branch feature/demo tetap disimpan", text); self.assertTrue(os.path.exists(self.tree))
+        text = self.rani_py("cleanup", "list"); self.assertIn("safe to remove; branch feature/demo is kept", text); self.assertTrue(os.path.exists(self.tree))
         self.removes(branch_gone=False)
         self.assertEqual(self.git(self.repo, "rev-parse", self.branch), self.head)
         it = json.loads(self.get("rani ku/data/tracker.json"))["items"]["demo"]
@@ -88,13 +88,13 @@ class Cleanup(Base):
         self.rani_py("snapshot"); snap = json.loads(self.get("rani ku/data/snapshot.json"))
         self.assertEqual(next(i for i in snap["items"] if i["id"] == "demo")["worker"], self.item["worker"])
         self.assertFalse(json.loads(self.rani_py("tracker", "session", "demo"))["worktree_exists"])
-        self.assertIn("Foldernya sudah tidak ada: demo", self.rani_py("cleanup", "list"))
-        self.assertIn("sudah tidak ada", self.rani_py("cleanup", "remove", "demo", ok=False))
+        self.assertIn("Folder already gone: demo", self.rani_py("cleanup", "list"))
+        self.assertIn("its folder is gone", self.rani_py("cleanup", "remove", "demo", ok=False))
 
     def test_merged_branch_goes_too(self):
         self.git(self.repo, "merge", "-q", "--no-ff", "-m", "merge", self.branch); self.git(self.repo, "push", "-q", "origin", "main")
         self.git(self.tree, "push", "-q", "-u", "origin", self.branch)
-        self.assertIn("sudah masuk origin/main", self.removes(branch_gone=True))
+        self.assertIn("already in origin/main", self.removes(branch_gone=True))
         self.assertNotIn("feature/demo", self.get("kode/toko/.git/config"))
 
     def squash(self):
@@ -102,37 +102,37 @@ class Cleanup(Base):
 
     def test_squash_merge_needs_the_exact_commit(self):
         self.squash()
-        self.refuses("1 commit belum ada di remote")  # gh fails
-        self.pr("0" * 40); self.refuses("1 commit belum ada di remote")
-        self.pr(self.head, "CLOSED"); self.refuses("1 commit belum ada di remote")
-        self.pr(self.head); extra = self.commit("susulan.txt"); self.refuses("2 commit belum ada di remote")
-        self.pr(extra); self.assertIn("PR #7 sudah di-merge", self.removes(branch_gone=True))
+        self.refuses("1 commit not on any remote")  # gh fails
+        self.pr("0" * 40); self.refuses("1 commit not on any remote")
+        self.pr(self.head, "CLOSED"); self.refuses("1 commit not on any remote")
+        self.pr(self.head); extra = self.commit("susulan.txt"); self.refuses("2 commits not on any remote")
+        self.pr(extra); self.assertIn("PR #7 was merged", self.removes(branch_gone=True))
 
     def test_squash_merge_gitlab(self):
         self.squash(); self.git(self.repo, "remote", "set-url", "origin", "git@gitlab.test:tim/toko.git")
         cfg = json.loads(self.get("rani ku/config.json")); self.put("rani ku/config.json", json.dumps({**cfg, "gitlab_hosts": ["gitlab.test"]}))
-        self.pr(self.head); self.refuses("1 commit belum ada di remote")
+        self.pr(self.head); self.refuses("1 commit not on any remote")
         self.put(".local/bin/glab.json", json.dumps([{"iid": 9, "sha": self.head, "state": "merged"}]))
-        self.assertIn("MR !9 sudah di-merge", self.removes(branch_gone=True))
+        self.assertIn("MR !9 was merged", self.removes(branch_gone=True))
 
     def test_dropped_item(self): self.track("dropped"); self.removes(branch_gone=False)
 
     # --- refusals: refuses() proves that no file, ref or tracker entry changed
 
     def test_open_item(self):
-        for s in ("queued", "working", "needs_decision"): self.track(s); self.refuses("item belum selesai")
+        for s in ("queued", "working", "needs_decision"): self.track(s); self.refuses("the item is not finished")
 
     def test_live_or_unknown_session(self):
-        self.terminals(("lain / w-demo", "/")); self.assertIs(self.refuses("masih jalan")["live"], True)
-        self.terminals(("kerja / shell", self.tree + "/src")); self.refuses("masih jalan")
-        self.put(".local/bin/hc.json", "rusak"); self.assertIsNone(self.refuses("hc gagal")["live"])
-        self.put(".local/bin/hc.json", '{"terminals": [{"address": "t1"}]}'); self.refuses("hc gagal")
-        os.remove(os.path.join(self.tmp, ".local/bin/hc.json")); self.refuses("hc gagal")
+        self.terminals(("lain / w-demo", "/")); self.assertIs(self.refuses("still running")["live"], True)
+        self.terminals(("kerja / shell", self.tree + "/src")); self.refuses("still running")
+        self.put(".local/bin/hc.json", "rusak"); self.assertIsNone(self.refuses("hc failed")["live"])
+        self.put(".local/bin/hc.json", '{"terminals": [{"address": "t1"}]}'); self.refuses("hc failed")
+        os.remove(os.path.join(self.tmp, ".local/bin/hc.json")); self.refuses("hc failed")
 
     def test_uncommitted_files(self):
-        self.wt("a.txt", "ubah"); self.refuses("belum di-commit: a.txt")
-        self.git(self.tree, "add", "a.txt"); self.refuses("belum di-commit: a.txt")
-        self.git(self.tree, "reset", "-q", "--hard"); self.wt("baru/catatan.md"); self.refuses("file baru belum di-commit: baru/catatan.md")
+        self.wt("a.txt", "ubah"); self.refuses("uncommitted changes: a.txt")
+        self.git(self.tree, "add", "a.txt"); self.refuses("uncommitted changes: a.txt")
+        self.git(self.tree, "reset", "-q", "--hard"); self.wt("baru/catatan.md"); self.refuses("new uncommitted files: baru/catatan.md")
 
     def test_untracked_hidden_by_config(self):
         self.git(self.repo, "config", "status.showUntrackedFiles", "no"); self.wt("catatan.md"); self.refuses("catatan.md")
@@ -144,18 +144,18 @@ class Cleanup(Base):
     def test_ignored_file_in_a_tracked_build_folder(self): self.commit("build/x.txt"); self.git(self.tree, "push", "-q", "origin", self.branch); self.wt("build/.env"); self.refuses("build/.env")
 
     def test_hidden_changes(self):
-        self.git(self.tree, "update-index", "--assume-unchanged", "a.txt"); self.wt("a.txt", "rahasia"); self.refuses("disembunyikan dari git", "a.txt")
-        self.git(self.tree, "update-index", "--no-assume-unchanged", "a.txt"); self.git(self.tree, "update-index", "--skip-worktree", "a.txt"); self.refuses("disembunyikan dari git", "a.txt")
+        self.git(self.tree, "update-index", "--assume-unchanged", "a.txt"); self.wt("a.txt", "rahasia"); self.refuses("hidden from git", "a.txt")
+        self.git(self.tree, "update-index", "--no-assume-unchanged", "a.txt"); self.git(self.tree, "update-index", "--skip-worktree", "a.txt"); self.refuses("hidden from git", "a.txt")
 
     def test_nested_repo(self):
         for d in ("node_modules/fork", "src"):
-            self.wt(d + "/x"); self.git(os.path.join(self.tree, d), "init", "-q"); self.refuses("repo git lain", d + "/.git"); shutil.rmtree(os.path.join(self.tree, d))
+            self.wt(d + "/x"); self.git(os.path.join(self.tree, d), "init", "-q"); self.refuses("other git repos", d + "/.git"); shutil.rmtree(os.path.join(self.tree, d))
 
     def test_unreadable_folder(self):
         self.wt("tutup/x"); p = os.path.join(self.tree, "tutup"); os.chmod(p, 0)
         self.addCleanup(lambda: os.path.exists(p) and os.chmod(p, 0o755))
         if os.access(p, os.R_OK): self.skipTest("root")
-        self.refuses("gagal")
+        self.refuses("failed")
 
     def test_stash(self):
         self.wt("a.txt", "simpan"); self.git(self.tree, "stash", "push", "-q", "-m", "nanti"); self.refuses("1 stash")
@@ -164,40 +164,40 @@ class Cleanup(Base):
     def test_other_branch_stash_is_fine(self):
         self.put("kode/toko/a.txt", "utama"); self.git(self.repo, "stash"); self.removes(branch_gone=False); self.assertIn("main", self.git(self.repo, "stash", "list"))
 
-    def test_unpushed(self): self.commit("lokal.txt"); self.refuses("1 commit belum ada di remote")
-    def test_no_remote(self): self.git(self.repo, "remote", "remove", "origin"); self.refuses("commit belum ada di remote")
+    def test_unpushed(self): self.commit("lokal.txt"); self.refuses("1 commit not on any remote")
+    def test_no_remote(self): self.git(self.repo, "remote", "remove", "origin"); self.refuses("not on any remote")
     def test_detached(self): self.git(self.tree, "checkout", "-q", "--detach"); self.refuses("detached")
-    def test_other_branch(self): self.git(self.tree, "checkout", "-q", "-b", "lain"); self.refuses("sedang di branch lain, bukan feature/demo")
-    def test_locked(self): self.git(self.repo, "worktree", "lock", "--reason", "jangan", self.tree); self.refuses("dikunci")
+    def test_other_branch(self): self.git(self.tree, "checkout", "-q", "-b", "lain"); self.refuses("on branch lain, not feature/demo")
+    def test_locked(self): self.git(self.repo, "worktree", "lock", "--reason", "jangan", self.tree); self.refuses("is locked")
 
     def test_merge_and_rebase_in_progress(self):
         self.put("kode/toko/fitur.txt", "lain"); self.git(self.repo, "add", "-A"); self.git(self.repo, "commit", "-qm", "bentrok")
         for cmd in ("merge", "rebase"):
             with self.assertRaises(subprocess.CalledProcessError): self.git(self.tree, cmd, "main")
-            self.refuses("masih berjalan: " + cmd); self.git(self.tree, cmd, "--abort")
+            self.refuses("still in progress: " + cmd); self.git(self.tree, cmd, "--abort")
         # nothing left to commit, but the merge itself is unfinished
-        self.git(self.tree, "merge", "-q", "--no-commit", "-s", "ours", "main"); self.refuses("masih berjalan: merge")
+        self.git(self.tree, "merge", "-q", "--no-commit", "-s", "ours", "main"); self.refuses("still in progress: merge")
 
     def test_submodule(self):
         self.git(self.tree, "submodule", "add", "-q", os.path.join(self.tmp, "remote.git"), "sub"); self.git(self.tree, "commit", "-qm", "sub"); self.git(self.tree, "push", "-q", "origin", self.branch)
-        self.refuses("submodule"); self.wt("sub/a.txt", "ubah"); self.refuses("submodule", "belum di-commit: sub")
+        self.refuses("submodule"); self.wt("sub/a.txt", "ubah"); self.refuses("submodule", "uncommitted changes: sub")
 
     def test_wrong_paths(self):
-        for p in (self.repo, self.tmp, os.path.join(self.repo, ".claude")): self.track(worktree=p); self.refuses("lokasinya bukan")
+        for p in (self.repo, self.tmp, os.path.join(self.repo, ".claude")): self.track(worktree=p); self.refuses("its location is not")
         other = os.path.join(self.repo, ".claude/worktrees/lain"); self.git(self.repo, "worktree", "add", "-q", "-b", "lain", other)
-        self.track(worktree=other); self.refuses("lokasinya bukan")
-        link = os.path.join(self.tmp, "tautan"); os.symlink(self.repo, link); self.track(worktree=link); self.refuses("lokasinya bukan")
+        self.track(worktree=other); self.refuses("its location is not")
+        link = os.path.join(self.tmp, "tautan"); os.symlink(self.repo, link); self.track(worktree=link); self.refuses("its location is not")
 
     def test_symlink_out_and_unregistered(self):
-        away = os.path.join(self.tmp, "pindah"); self.git(self.repo, "worktree", "move", self.tree, away); os.symlink(away, self.tree); self.refuses("lokasinya bukan")
-        os.remove(self.tree); os.makedirs(self.tree); self.wt("penting.txt"); self.refuses("bukan worktree terdaftar")
+        away = os.path.join(self.tmp, "pindah"); self.git(self.repo, "worktree", "move", self.tree, away); os.symlink(away, self.tree); self.refuses("its location is not")
+        os.remove(self.tree); os.makedirs(self.tree); self.wt("penting.txt"); self.refuses("not a registered worktree")
 
     def test_broken_git_is_never_clean(self):
-        self.wt("penting.txt"); os.remove(os.path.join(self.tree, ".git")); self.refuses("tidak tersambung ke repo")
+        self.wt("penting.txt"); os.remove(os.path.join(self.tree, ".git")); self.refuses("not connected to the item's repo")
 
     def test_broken_index(self):
         with open(self.git(self.tree, "rev-parse", "--path-format=absolute", "--git-path", "index"), "w") as f: f.write("rusak")
-        self.refuses("git status gagal", "git ls-files gagal")
+        self.refuses("git status failed", "git ls-files failed")
 
     def test_git_env_is_ignored(self):
         self.wt("penting.txt"); self.env["GIT_DIR"] = os.path.join(self.tmp, "remote.git")
@@ -209,7 +209,7 @@ class Cleanup(Base):
 
     def test_branch_moved_during_the_slow_lookup(self):
         self.put(".local/bin/gh.hook", f"cd '{self.tree}' && git commit -q --allow-empty -m telat")
-        self.assertIn("berubah saat dicek", self.rani_py("cleanup", "remove", "demo", ok=False)); self.assertTrue(os.path.exists(self.tree))
+        self.assertIn("changed during the check", self.rani_py("cleanup", "remove", "demo", ok=False)); self.assertTrue(os.path.exists(self.tree))
 
     def test_no_bulk_or_force(self):
         before = self.state()

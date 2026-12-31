@@ -1,4 +1,4 @@
-"""Rangkum semua data jadi data/snapshot.json untuk board Herdr."""
+"""Collect all data into data/snapshot.json for the Herdr board."""
 import collections, datetime, glob, json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import core, adapter

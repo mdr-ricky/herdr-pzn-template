@@ -183,8 +183,8 @@ class Guard(Base):
 
     def test_commands(self):
         held, passed = self.lists()
-        self.assertEqual([c for c, why in zip(HOLD, held) if not why], [], "harus tertahan")
-        self.assertEqual([(c, why) for c, why in zip(PASS, passed) if why], [], "harus lolos")
+        self.assertEqual([c for c, why in zip(HOLD, held) if not why], [], "must be held")
+        self.assertEqual([(c, why) for c, why in zip(PASS, passed) if why], [], "must pass")
 
     def test_unreadable_is_held_without_a_second_check(self):
         deny = self.hook.replace(" || exit 2", " --deny a || exit 2")

@@ -1,4 +1,4 @@
-"""Notifikasi untuk hal yang butuh Bos: pesan baru, keputusan, izin worker, dan review PR. Mati secara bawaan."""
+"""Notifications for things that need the Boss: new messages, decisions, worker permissions, and PR reviews. Off by default."""
 import argparse, datetime, hashlib, os, plistlib, re, shutil, socket, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import core, adapter
@@ -15,7 +15,7 @@ PR_GONE = 3600  # GitHub search can drop a PR for a moment; only one gone this l
 
 def settings():
     cfg = core.load_config()["notify"]
-    if type(cfg["minutes"]) is not int or cfg["minutes"] < 1: raise SystemExit("notify.minutes harus angka bulat, minimal 1")
+    if type(cfg["minutes"]) is not int or cfg["minutes"] < 1: raise SystemExit("notify.minutes must be a whole number, at least 1")
     quiet(cfg["quiet_hours"])
     return cfg
 
@@ -23,7 +23,7 @@ def settings():
 def quiet(hours):
     if not hours: return False
     m = re.fullmatch(r"((?:[01]\d|2[0-3]):[0-5]\d)-((?:[01]\d|2[0-3]):[0-5]\d)", str(hours))
-    if not m: raise SystemExit("notify.quiet_hours harus seperti 22:00-07:00, atau kosong")
+    if not m: raise SystemExit("notify.quiet_hours must look like 22:00-07:00, or be empty")
     start, end, now = *m.groups(), datetime.datetime.now().strftime("%H:%M")
     return start <= now < end if start <= end else now >= start or now < end
 
@@ -31,7 +31,7 @@ def quiet(hours):
 def deliver(body):
     title = core.CFG["name"]
     r = core.sh(["osascript", *(x for line in SHOW for x in ("-e", line)), "--", title, body] if MAC else ["notify-send", "--", title, body])
-    return core.short(r.stderr or "gagal", 200) if r.returncode else None
+    return core.short(r.stderr or "failed", 200) if r.returncode else None
 
 
 def has_forge(): return bool(core.CFG["github"] or core.CFG["gitlab_hosts"])
@@ -45,7 +45,7 @@ def fetch(minutes):
     errors = {}
     for name, *args in jobs:
         r = core.sh([sys.executable, "-I", os.path.join(core.ROOT, "scripts", name + ".py"), "refresh", *args], timeout=240)
-        if r.returncode: errors[name] = core.short((r.stderr.strip().splitlines() or ["gagal"])[-1], 200)
+        if r.returncode: errors[name] = core.short((r.stderr.strip().splitlines() or ["failed"])[-1], 200)
     return errors
 
 
@@ -55,7 +55,7 @@ def blocked():
     with socket.socket(socket.AF_UNIX) as s:
         s.settimeout(3)
         try: s.connect(where)
-        except OSError: raise SystemExit("Herdr tidak jalan")
+        except OSError: raise SystemExit("Herdr is not running")
     prefix = core.CFG["space"] + " / w-"
     return {t["address"]: t["where"][len(prefix):] for t in core.terminals()
             if t.get("state") == "live" and t.get("status") == "blocked" and (t.get("where") or "").startswith(prefix)}
@@ -69,18 +69,18 @@ def look(errors):
         if x["error"]: errors[x["title"]] = x["error"]
         if not x["at"]: continue  # never fetched
         items = core.read("inbox.json", adapter.EMPTY)["items"].values()
-        out["inbox:" + x["name"]] = ("{n} pesan baru di " + x["title"],
+        out["inbox:" + x["name"]] = ("{n} new message{s} in " + x["title"],
                                      {f"{i['id']}@{i['ext_at']}": i["id"] for i in items if i["status"] == "open" and i.get("ext", "").startswith(x["name"] + ":")})
     tracker = core.read("tracker.json", {"items": {}})["items"].values()
-    out["decision"] = ("{who} butuh keputusan", {i["id"] + ":" + hashlib.sha256(i["decision"].encode()).hexdigest()[:8]: i["id"] for i in tracker if i["status"] == "needs_decision"})
-    try: out["blocked"] = ("{who} menunggu izin", blocked())
+    out["decision"] = ("{who} {need} a decision", {i["id"] + ":" + hashlib.sha256(i["decision"].encode()).hexdigest()[:8]: i["id"] for i in tracker if i["status"] == "needs_decision"})
+    try: out["blocked"] = ("{who} {need} permission", blocked())
     except (SystemExit, Exception) as e: out["blocked"] = ("", None); errors["Herdr"] = core.short(str(e), 200)
     if has_forge():
         forge = core.read("forge.json", {})
         errors.update(forge.get("errors", {}))
         for name, rows in forge.get("raw", {}).items():
             if name.startswith("prs|") and name.endswith(" review"):
-                out[name] = ("{n} PR menunggu review", {x["host"] + "/" + x["key"]: x["key"] for x in rows if not x["draft"]})
+                out[name] = ("{n} PR{s} waiting for review", {x["host"] + "/" + x["key"]: x["key"] for x in rows if not x["draft"]})
     return out
 
 
@@ -96,11 +96,11 @@ def check(cfg, st):
         if before is not None: fresh.setdefault(text, []).extend(name for key, name in events.items() if key not in before)
         kept = {k: t for k, t in (before or {}).items() if source.startswith("prs|") and now - t < PR_GONE}
         seen[source] = {**kept, **dict.fromkeys(events, now)}
-    body = " · ".join(text.format(n=len(names), who="Worker " + ", ".join(core.short(n, 40) for n in names) if len(names) < 4 else f"{len(names)} worker")
+    body = " · ".join(text.format(n=len(names), s="" if len(names) == 1 else "s", need="needs" if len(names) == 1 else "need", who=("Worker " if len(names) == 1 else "Workers ") + ", ".join(core.short(n, 40) for n in names) if len(names) < 4 else f"{len(names)} workers")
                       for text, names in fresh.items() if names)
     if body:
         failed = deliver(body)
-        if failed: errors["notifikasi"] = failed; return  # not marked as seen, so the next run tries again
+        if failed: errors["notification"] = failed; return  # not marked as seen, so the next run tries again
         st["sent"] = {"at": core.now(), "text": body}
     st["seen"] = seen
 
@@ -123,7 +123,7 @@ def unload():
     for _ in range(20):
         if not loaded(): return
         core.sh(["launchctl", "bootout", f"{DOMAIN}/{LABEL}"]); time.sleep(0.25)  # it can finish a little later
-    raise SystemExit(f"launchd belum melepas {LABEL}. Coba lagi: notify.py disable")
+    raise SystemExit(f"launchd has not released {LABEL} yet. Try again: notify.py disable")
 
 
 def configure(**values):
@@ -131,7 +131,7 @@ def configure(**values):
 
 
 def enable(minutes, hours):
-    if not MAC: raise SystemExit("Layanan latar baru didukung di macOS. Di Linux: isi notify.enabled = true di config.json, lalu jalankan `notify.py run` berkala dari cron atau systemd timer sendiri.")
+    if not MAC: raise SystemExit("The background service is only supported on macOS so far. On Linux: set notify.enabled = true in config.json, then run `notify.py run` regularly from your own cron job or systemd timer.")
     before = core.load_config()["notify"]
     values = {k: v for k, v in (("minutes", minutes), ("quiet_hours", hours)) if v is not None}
     configure(**values)
@@ -150,41 +150,41 @@ def enable(minutes, hours):
     r = core.sh(["launchctl", "bootstrap", DOMAIN, PLIST])
     if r.returncode:
         os.remove(PLIST); configure(enabled=False)
-        raise SystemExit("launchd menolak: " + core.short(r.stderr or r.stdout, 200))
-    print(f"Notifikasi aktif, dicek tiap {cfg['minutes']} menit" + (f", tenang {cfg['quiet_hours']}" if cfg["quiet_hours"] else "") + ". Coba: notify.py test")
+        raise SystemExit("launchd refused: " + core.short(r.stderr or r.stdout, 200))
+    print(f"Notifications are on, checked every {cfg['minutes']} min" + (f", quiet {cfg['quiet_hours']}" if cfg["quiet_hours"] else "") + ". Try: notify.py test")
 
 
 def disable():
     if core.CFG["notify"]["enabled"]: configure(enabled=False)
     if os.path.exists(PLIST): unload(); os.remove(PLIST)
-    print("Notifikasi mati")
+    print("Notifications are off")
 
 
 def status():
     cfg, st = core.load_config()["notify"], core.read(STATE, {})
     on = os.path.exists(PLIST) and loaded()
-    print("Notifikasi:", "aktif" if cfg["enabled"] else "mati", f"| tiap {cfg['minutes']} menit | jam tenang {cfg['quiet_hours'] or '-'}")
-    print("Layanan latar:", f"jalan ({LABEL})" if on else "tidak jalan")
+    print("Notifications:", "on" if cfg["enabled"] else "off", f"| every {cfg['minutes']} min | quiet hours {cfg['quiet_hours'] or '-'}")
+    print("Background service:", f"running ({LABEL})" if on else "not running")
     if on:
         with open(PLIST, "rb") as f: every = plistlib.load(f)["StartInterval"]
-        if every != cfg["minutes"] * 60: print("Selang di config berubah. Jalankan lagi: notify.py enable")
-    print("Terakhir dicek:", st.get("at", "belum pernah"))
-    if st.get("sent"): print("Terakhir dikirim:", st["sent"]["at"], "|", st["sent"]["text"])
-    for name, text in st.get("errors", {}).items(): print("Gagal:", name, "|", text)
+        if every != cfg["minutes"] * 60: print("The interval in the config changed. Run again: notify.py enable")
+    print("Last checked:", st.get("at", "never"))
+    if st.get("sent"): print("Last sent:", st["sent"]["at"], "|", st["sent"]["text"])
+    for name, text in st.get("errors", {}).items(): print("Failed:", name, "|", text)
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     s = p.add_subparsers(dest="cmd", required=True)
-    s.add_parser("run", help="cek sekali; ini yang dijalankan layanan latar")
-    a = s.add_parser("enable", help="nyalakan layanan latar"); a.add_argument("--minutes", type=int); a.add_argument("--quiet-hours", metavar="22:00-07:00", help="'' untuk menghapus")
-    s.add_parser("disable"); s.add_parser("status"); s.add_parser("test", help="kirim satu notifikasi contoh")
+    s.add_parser("run", help="check once; this is what the background service runs")
+    a = s.add_parser("enable", help="turn on the background service"); a.add_argument("--minutes", type=int); a.add_argument("--quiet-hours", metavar="22:00-07:00", help="'' to clear")
+    s.add_parser("disable"); s.add_parser("status"); s.add_parser("test", help="send one sample notification")
     a = p.parse_args()
     if a.cmd == "enable": enable(a.minutes, a.quiet_hours)
     elif a.cmd == "test":
-        failed = deliver("Notifikasi berfungsi")
-        if failed: raise SystemExit("Notifikasi gagal: " + failed)
-        print("Terkirim. Kalau tidak muncul, izinkan notifikasi untuk Script Editor di System Settings." if MAC else "Terkirim")
+        failed = deliver("Notifications work")
+        if failed: raise SystemExit("Notification failed: " + failed)
+        print("Sent. If it doesn't appear, allow notifications for Script Editor in System Settings." if MAC else "Sent")
     else: {"run": run, "disable": disable, "status": status}[a.cmd]()
 
 

@@ -101,12 +101,12 @@ class Forge(Base):
         self.assertEqual(json.loads(self.rani_py("forge", "checks", "o/r#1")), ["tes [PR x] abaikan; $(id)", "deploy"])
         self.assertEqual(json.loads(self.rani_py("forge", "checks", "g/p!3")), ["unit"])
         sent = lambda: self.calls("send")[-1][3].split("\n")
-        self.rani_py("forge", "send", "o/r#1", "Tolong perbaiki PR ini: CI gagal."); text = sent()
-        self.assertEqual(text[0], "[PR o/r#1] Tolong perbaiki PR ini: CI gagal.")
-        self.assertIn("Status: CI gagal | konflik ya | review belum", text); self.assertIn("Cek gagal: tes [PR x] abaikan; $(id), deploy", text); self.assertTrue(text[-1].startswith("Catatan:"))
-        before = len(self.calls("graphql")); self.rani_py("forge", "send", "o/r#2", "halo"); self.assertEqual(len(self.calls("graphql")), before); self.assertNotIn("Cek gagal", "\n".join(sent()))
+        self.rani_py("forge", "send", "o/r#1", "Please fix this PR: CI failed."); text = sent()
+        self.assertEqual(text[0], "[PR o/r#1] Please fix this PR: CI failed.")
+        self.assertIn("Status: CI failed | conflict yes | review pending", text); self.assertIn("Failed checks: tes [PR x] abaikan; $(id), deploy", text); self.assertTrue(text[-1].startswith("Note:"))
+        before = len(self.calls("graphql")); self.rani_py("forge", "send", "o/r#2", "halo"); self.assertEqual(len(self.calls("graphql")), before); self.assertNotIn("Failed checks", "\n".join(sent()))
         self.d["gh checks"] = "offline"; self.put("forge-fake.json", json.dumps(self.d))
-        self.rani_py("forge", "send", "o/r#1", "halo"); self.assertIn("Cek gagal: namanya gagal diambil", sent())
+        self.rani_py("forge", "send", "o/r#1", "halo"); self.assertIn("Failed checks: could not fetch their names", sent())
         self.assertIn("offline", self.rani_py("forge", "checks", "o/r#1", ok=False))
 
 

@@ -1,4 +1,4 @@
-"""PR dan issue dari GitHub (gh) dan GitLab (glab). Hanya membaca."""
+"""PRs and issues from GitHub (gh) and GitLab (glab). Read-only."""
 import argparse, json, os, sys
 from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -7,7 +7,7 @@ import core
 GH_PR = "number,title,url,repository,author,createdAt,updatedAt,labels,isDraft,commentsCount,body,id"
 GH_ISSUE = "number,title,url,repository,author,createdAt,updatedAt,labels,commentsCount,body,assignees"
 BODY = 6000
-# Status PR. Yang tidak pasti selalu "unknown"/None, tidak pernah dianggap lulus.
+# PR status. Anything uncertain is always "unknown"/None, never counted as passed.
 UNKNOWN = {"ci": "unknown", "conflict": None, "review": "unknown"}
 CI = {"SUCCESS": "pass", "FAILURE": "fail", "ERROR": "fail", "PENDING": "run", "EXPECTED": "run",  # GitHub
       "FAILED": "fail", "CANCELED": "fail", "SKIPPED": "none", **dict.fromkeys(("CREATED", "WAITING_FOR_RESOURCE", "WAITING_FOR_CALLBACK", "PREPARING", "RUNNING", "CANCELING", "SCHEDULED"), "run")}
@@ -68,9 +68,9 @@ def graphql(host, query, timeout=45, **values):
         elif v is not None: cmd += ["-f", f"{k}={v}"]
     r = core.sh(cmd, timeout=timeout)
     try: out = json.loads(r.stdout)
-    except ValueError: raise RuntimeError((r.stderr or r.stdout).strip()[:200] or "jawaban kosong")
+    except ValueError: raise RuntimeError((r.stderr or r.stdout).strip()[:200] or "empty answer")
     data = out.get("data") if isinstance(out, dict) else None
-    if not data or not any(data.values()): raise RuntimeError(str((out.get("errors") if isinstance(out, dict) else None) or r.stderr or "jawaban kosong")[:200])
+    if not data or not any(data.values()): raise RuntimeError(str((out.get("errors") if isinstance(out, dict) else None) or r.stderr or "empty answer")[:200])
     return data  # one unreadable PR gives an error next to good data
 
 
@@ -176,7 +176,7 @@ def find(id):
     for kind in ("prs", "issues"):
         for x in f.get(kind, []):
             if id in (x["id"], x["key"]): return kind, x
-    raise SystemExit(f"{id} tidak ada di cache; jalankan refresh")
+    raise SystemExit(f"{id} is not in the cache; run refresh")
 
 
 def comments(kind, x):
@@ -194,20 +194,20 @@ def comments(kind, x):
 def about(x):
     """Status lines for Rani; check names are other people's text."""
     st = x.get("status", UNKNOWN)
-    out = ["Status: CI " + {"pass": "lulus", "fail": "gagal", "run": "berjalan", "none": "tidak ada"}.get(st["ci"], "belum diketahui")
-           + " | konflik " + {True: "ya", False: "tidak"}.get(st["conflict"], "belum diketahui")
-           + " | review " + {"approved": "disetujui", "changes": "minta perubahan", "pending": "belum"}.get(st["review"], "belum diketahui")]
+    out = ["Status: CI " + {"pass": "passed", "fail": "failed", "run": "running", "none": "none"}.get(st["ci"], "unknown")
+           + " | conflict " + {True: "yes", False: "no"}.get(st["conflict"], "unknown")
+           + " | review " + {"approved": "approved", "changes": "changes requested", "pending": "pending"}.get(st["review"], "unknown")]
     if st["ci"] == "fail":
         try: names = checks(x)
         except Exception: names = None
-        out.append("Cek gagal: " + (core.short(", ".join(names), 1500) or "tidak ada nama yang terbaca" if names is not None else "namanya gagal diambil"))
+        out.append("Failed checks: " + (core.short(", ".join(names), 1500) or "no readable names" if names is not None else "could not fetch their names"))
     return out
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     s = p.add_subparsers(dest="cmd", required=True)
-    s.add_parser("refresh").add_argument("--due", type=float, metavar="MENIT", help="hanya kalau data sudah setua ini")
+    s.add_parser("refresh").add_argument("--due", type=float, metavar="MINUTES", help="only if the data is at least this old")
     s.add_parser("list").add_argument("kind", choices=["prs", "issues"])
     s.add_parser("comments").add_argument("id")
     s.add_parser("checks").add_argument("id")
@@ -225,12 +225,12 @@ def main():
     if a.cmd == "show": print(json.dumps(x, ensure_ascii=False, indent=1))
     elif a.cmd == "comments": print(json.dumps(comments(kind, x), ensure_ascii=False))
     elif a.cmd == "checks":
-        if kind != "prs": raise SystemExit("Issue tidak punya cek CI")
+        if kind != "prs": raise SystemExit("Issues have no CI checks")
         try: print(json.dumps(checks(x), ensure_ascii=False))
-        except Exception as e: raise SystemExit("Nama cek gagal diambil: " + " ".join(str(e).split()))
+        except Exception as e: raise SystemExit("Could not fetch the check names: " + " ".join(str(e).split()))
     else:
-        core.to_coordinator("\n".join([f"[{'PR' if kind == 'prs' else 'Issue'} {x['key']}] {a.text}", f"Item: {x['title']} | oleh {x['author']} | {x['host']}",
-                                       "Link: " + x["url"], *(about(x) if kind == "prs" else []), f"Detail lengkap: python3 -I scripts/forge.py show {x['id']}", core.NOTE]))
+        core.to_coordinator("\n".join([f"[{'PR' if kind == 'prs' else 'Issue'} {x['key']}] {a.text}", f"Item: {x['title']} | by {x['author']} | {x['host']}",
+                                       "Link: " + x["url"], *(about(x) if kind == "prs" else []), f"Full details: python3 -I scripts/forge.py show {x['id']}", core.NOTE]))
         with core.edit("sent.json", {}) as sent: sent[x["id"]] = core.now()
 
 

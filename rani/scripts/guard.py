@@ -1,7 +1,7 @@
-"""Hook PreToolUse: tahan aksi yang sampai ke luar komputer ini sampai Bos menyetujuinya.
+"""PreToolUse hook: hold actions that reach beyond this computer until the Boss approves them.
 
-Membaca perintah shell dan nama tool MCP. Ini pagar untuk agent yang keliru, bukan sandbox untuk program yang sengaja menyamar.
-Yang tidak bisa dipastikan ikut ditahan. Worker boleh push biasa ke branch miliknya sendiri.
+It reads shell commands and MCP tool names. This is a fence for agents that make mistakes, not a sandbox for programs that hide on purpose.
+What it can't be sure about is held too. A worker may push normally to its own branch.
 """
 import json, os, re, shlex, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -62,7 +62,7 @@ def nested(text):
         elif c == '"' and not single: double = not double
         elif not single and c == "`":
             end = text.find("`", i + 1)
-            if end < 0: raise Ask("tanda ` tidak lengkap")
+            if end < 0: raise Ask("unclosed ` in the command")
             found.append(text[i + 1:end]); out += [text[last:i], "$_"]; i = end; last = end + 1
         elif not single and (text.startswith("$(", i) or not double and text[i:i + 2] in ("<(", ">(")):
             depth, j = 1, i + 2
@@ -110,7 +110,7 @@ class Guard:
     def shell(self, text, cwd=None):
         self.depth += 1
         if self.depth == 1: self.whole = text
-        if self.depth > 8: raise Ask("perintah bersarang terlalu dalam")
+        if self.depth > 8: raise Ask("the command is nested too deeply")
         before, self.cwd = self.cwd, cwd or self.cwd
         text, bodies = heredocs(text)
         parts, plain = nested(text)
@@ -121,13 +121,13 @@ class Guard:
         try: commands = split(plain)
         except ValueError:  # an apostrophe in a comment is the usual cause
             try: commands = split(re.sub(r"(?m)(^|\s)#.*$", "", plain))
-            except ValueError: self.unsure("kutipan perintah ini tidak bisa dibaca"); commands = []
+            except ValueError: self.unsure("the quoting in this command can't be read"); commands = []
         for words, piped in commands: self.command(words, piped, bodies, text)
         if self.depth > 1: self.cwd = before
         self.depth -= 1
 
     def code(self, text):
-        if DANGER.search(re.sub(r"""["',\[\]()]+""", " ", text)): raise Ask("kode ini menjalankan aksi keluar")
+        if DANGER.search(re.sub(r"""["',\[\]()]+""", " ", text)): raise Ask("this code runs an outbound action")
 
     def command(self, words, piped=False, bodies=(), text=""):
         env = {}
@@ -149,7 +149,7 @@ class Guard:
             words = rest
         if not words: return
         name, args = os.path.basename(words[0]), words[1:]
-        if "$" in words[0]: return self.unsure("nama programnya baru diketahui saat dijalankan")
+        if "$" in words[0]: return self.unsure("the program's name is only known when it runs")
         base = re.sub(r"[\d.]+$", "", name)
         if name == "cd" or name == "pushd":
             to = (options(args) or ["~"])[0]
@@ -158,7 +158,7 @@ class Guard:
         elif name in SHELLS or name in ("source", "."): self.run_shell(name, args, piped, bodies, text)
         elif base in CODE and not (base == "bun" and args[:1] and args[0] in ("run", "publish", "x")):
             if "-m" in args and base == "python": return self.command(args[args.index("-m") + 1:])
-            if options(args)[1:2] == ["remove"] and os.path.basename(options(args)[0]) == "cleanup.py" and not {"-h", "--help"} & set(args): raise Ask("menghapus worktree worker")
+            if options(args)[1:2] == ["remove"] and os.path.basename(options(args)[0]) == "cleanup.py" and not {"-h", "--help"} & set(args): raise Ask("deletes a worker's worktree")
             for i, x in enumerate(args):
                 if x in ("-c", "-e", "-p", "-r", "--eval", "--print", "eval") and args[i + 1:]: self.code(args[i + 1])
             if not options(args) or "-" in args: self.code("\n".join(bodies) + (text if piped else ""))
@@ -170,25 +170,25 @@ class Guard:
         elif name in ("curl", "wget", "http", "https", "xh"): self.web(name, args)
         elif name in ("scp", "rsync", "sftp", "rclone"):
             to = options(args, {"-e", "-i", "-P", "-p", "-o", "--rsh", "--exclude", "--include"})
-            if name in ("sftp", "rclone") or to and re.match(r"(?:[\w.-]+@)?[\w.-]+:", to[-1]): raise Ask("mengirim file ke komputer lain")
+            if name in ("sftp", "rclone") or to and re.match(r"(?:[\w.-]+@)?[\w.-]+:", to[-1]): raise Ask("sends files to another computer")
         elif name == "ssh":
             words = options(args, {"-i", "-p", "-l", "-o", "-F", "-J", "-L", "-R", "-D", "-W", "-b", "-c", "-m"})
-            raise Ask("menjalankan perintah di komputer lain" if words[1:] else "masuk ke komputer lain")
+            raise Ask("runs a command on another computer" if words[1:] else "logs in to another computer")
         elif name in ("docker", "podman", "nerdctl"):
-            if "push" in options(args) or "--push" in args or "login" in args[:1]: raise Ask("mengirim image ke registry")
+            if "push" in options(args) or "--push" in args or "login" in args[:1]: raise Ask("sends an image to a registry")
         elif name in CLOUD:
             verbs = [x for x in options(args, {"-n", "--namespace", "--context", "--profile", "--region", "--project", "-p", "--cwd", "--scope"}) if re.match(r"[a-z]", x)]
             if name in ("aws", "gcloud", "az"): ok = any(CLOUD_READ.match(v) for v in verbs[1:]) or not verbs
             else: ok = bool(verbs and CLOUD_READ.match(verbs[0])) or not verbs and name not in ("vercel", "surge", "cap", "ansible-playbook")
-            if not ok and not {"--help", "--version", "-h"} & set(args): raise Ask(f"{name} bisa mengubah server atau deploy")
-        elif name in ("mail", "sendmail", "mutt", "msmtp", "telegram-send", "slack"): raise Ask("mengirim pesan")
+            if not ok and not {"--help", "--version", "-h"} & set(args): raise Ask(f"{name} can change a server or deploy")
+        elif name in ("mail", "sendmail", "mutt", "msmtp", "telegram-send", "slack"): raise Ask("sends a message")
         elif name in ("cargo", "gem", "twine", "poetry", "uv", "flit", "hatch", "mvn", "gradle", "gradlew", "mvnw"):
-            if {"publish", "upload", "deploy", "yank"} & set(options(args)) or name == "gem" and args[:1] == ["push"]: raise Ask("menerbitkan paket")
+            if {"publish", "upload", "deploy", "yank"} & set(options(args)) or name == "gem" and args[:1] == ["push"]: raise Ask("publishes a package")
         elif name in ("make", "just", "task", "rake", "composer"):
-            if any(SCRIPT.search(x) for x in options(args, {"-C", "-f"})): raise Ask(f"menjalankan {name} untuk deploy atau rilis")
+            if any(SCRIPT.search(x) for x in options(args, {"-C", "-f"})): raise Ask(f"runs {name} to deploy or release")
         elif name == "hc" and args[:1] and args[0] in ("run", "exec"): self.command(options(args[1:], {"--on"}))
         elif "/" in words[0]:
-            if SCRIPT.search(os.path.splitext(name)[0]): raise Ask(f"menjalankan skrip {name}")
+            if SCRIPT.search(os.path.splitext(name)[0]): raise Ask(f"runs the script {name}")
             self.file(words[0], None)
         elif name == "find":
             for flag in ("-exec", "-execdir", "-ok"):
@@ -201,9 +201,9 @@ class Guard:
                 return
         files = options(args, {"-o"})
         if files:
-            if SCRIPT.search(os.path.splitext(os.path.basename(files[0]))[0]): raise Ask(f"menjalankan skrip {os.path.basename(files[0])}")
+            if SCRIPT.search(os.path.splitext(os.path.basename(files[0]))[0]): raise Ask(f"runs the script {os.path.basename(files[0])}")
             self.file(files[0], None)
-        elif "<<<" in text or piped and DANGER.search(text): raise Ask("perintahnya dikirim ke shell lewat pipa")
+        elif "<<<" in text or piped and DANGER.search(text): raise Ask("the command is piped into a shell")
         else:
             for body in bodies: self.shell(body)
 
@@ -218,7 +218,7 @@ class Guard:
         text = data.decode("utf-8", "replace")
         if scan: scan(text)
         elif re.match(r"#!.*\b(?:python|node|ruby|perl|php|deno|bun)", text): self.code(text)
-        elif DANGER.search(re.sub(r"(?m)^\s*#.*$", "", text)): raise Ask(f"skrip {os.path.basename(path)} berisi aksi keluar")
+        elif DANGER.search(re.sub(r"(?m)^\s*#.*$", "", text)): raise Ask(f"the script {os.path.basename(path)} contains an outbound action")
 
     def git(self, args, env):
         folder, odd = self.cwd, [k for k in env if k.startswith("GIT_") and k not in ("GIT_PAGER", "GIT_EDITOR", "GIT_TERMINAL_PROMPT", "GIT_OPTIONAL_LOCKS")]
@@ -229,13 +229,13 @@ class Guard:
             args = args[2 if x in ("-c", "--git-dir", "--work-tree", "--namespace", "--config-env") else 1:]
         if not args: return
         sub, rest = args[0], args[1:]
-        if "$" in sub: raise Ask("perintah git-nya baru diketahui saat dijalankan")
-        if any(x.lower().startswith("alias.") for x in odd): raise Ask("git memakai alias sekali pakai")
+        if "$" in sub: raise Ask("the git command is only known when it runs")
+        if any(x.lower().startswith("alias.") for x in odd): raise Ask("git uses a one-off alias")
         if sub == "push": self.push(folder, rest, odd)
-        elif sub == "send-email" or (sub, rest[:1]) in (("subtree", ["push"]), ("lfs", ["push"]), ("svn", ["dcommit"]), ("p4", ["submit"])): raise Ask("mengirim commit ke server")
-        elif sub == "remote" and rest[:1] and rest[0] in ("add", "set-url", "rename"): raise Ask("mengubah tujuan push repo")
-        elif sub == "config" and any(re.match(r"(?:remote|url|alias|branch|push|credential|include\w*|core\.(?:hookspath|sshcommand))\.?", x, re.I) for x in options(rest)[:2]) and len(options(rest)) > 1 and options(rest)[0] not in ("get", "list"): raise Ask("mengubah tujuan atau alias git")
-        elif sub in ("submodule", "rebase", "bisect") and DANGER.search(" ".join(rest)): raise Ask("menjalankan aksi keluar lewat git")
+        elif sub == "send-email" or (sub, rest[:1]) in (("subtree", ["push"]), ("lfs", ["push"]), ("svn", ["dcommit"]), ("p4", ["submit"])): raise Ask("sends commits to a server")
+        elif sub == "remote" and rest[:1] and rest[0] in ("add", "set-url", "rename"): raise Ask("changes where the repo pushes to")
+        elif sub == "config" and any(re.match(r"(?:remote|url|alias|branch|push|credential|include\w*|core\.(?:hookspath|sshcommand))\.?", x, re.I) for x in options(rest)[:2]) and len(options(rest)) > 1 and options(rest)[0] not in ("get", "list"): raise Ask("changes a git destination or alias")
+        elif sub in ("submodule", "rebase", "bisect") and DANGER.search(" ".join(rest)): raise Ask("runs an outbound action through git")
         elif folder and re.fullmatch(r"[\w-]+", sub):
             alias = git_out(folder, "config", "--get", "alias." + sub)
             if alias.startswith("!"): self.shell(alias[1:], folder)
@@ -247,33 +247,33 @@ class Guard:
         """Only a plain push of the worker's own branch, from its own worktree, to origin."""
         if "--help" in args or "-h" in args or "--dry-run" in args or "-n" in args: return
         w = self.worker
-        if not w: raise Ask("push ke server git")
+        if not w: raise Ask("pushes to a git server")
         branch, tree = w["branch"], os.path.realpath(w["worktree"])
-        if odd or not folder or os.path.realpath(git_out(folder, "rev-parse", "--show-toplevel") or "/") != tree: raise Ask("push dari luar worktree worker ini")
+        if odd or not folder or os.path.realpath(git_out(folder, "rev-parse", "--show-toplevel") or "/") != tree: raise Ask("pushes from outside this worker's worktree")
         flags = [x for x in args if x.startswith("-")]
         extra = [x for x in flags if x not in ("-u", "--set-upstream", "-q", "--quiet", "-v", "--verbose", "--progress", "--no-progress", "--porcelain")]
-        if extra: raise Ask(f"push dengan opsi {extra[0].split('=')[0]}")
+        if extra: raise Ask(f"pushes with the option {extra[0].split('=')[0]}")
         where, current = [x for x in args if not x.startswith("-")], git_out(folder, "branch", "--show-current")
         if len(where) < 2:
-            if where not in ([], ["origin"]) or current != branch or git_out(folder, "rev-parse", "--abbrev-ref", "@{push}") != "origin/" + branch: raise Ask("push tanpa menyebut branch worker")
-            if git_out(folder, "config", "--get-all", "remote.origin.push"): raise Ask("push memakai aturan khusus repo")
+            if where not in ([], ["origin"]) or current != branch or git_out(folder, "rev-parse", "--abbrev-ref", "@{push}") != "origin/" + branch: raise Ask("pushes without naming the worker's branch")
+            if git_out(folder, "config", "--get-all", "remote.origin.push"): raise Ask("the push uses a custom rule of this repo")
             return
         remote, *refs = where
         own = {branch, f"{branch}:{branch}", f"refs/heads/{branch}:refs/heads/{branch}", f"HEAD:{branch}", f"HEAD:refs/heads/{branch}"} | ({"HEAD"} if current == branch else set())
-        if remote != "origin" or len(refs) != 1 or refs[0] not in own: raise Ask("push ke selain branch worker ini")
+        if remote != "origin" or len(refs) != 1 or refs[0] not in own: raise Ask("pushes to something other than this worker's branch")
 
     def forge(self, name, args):
         words = options(args, {"-R", "--repo", "--hostname", "-g", "--group"})
         if not words or {"--help", "-h", "--version"} & set(args): return
         group, verb = words[0], words[1] if words[1:] else ""
-        if "$" in group + verb: raise Ask(f"perintah {name}-nya baru diketahui saat dijalankan")
+        if "$" in group + verb: raise Ask(f"the {name} command is only known when it runs")
         if group == "api": return self.api(name, args)
         if group == "auth":
-            if verb != "status" or {"-t", "--show-token"} & set(args): raise Ask(f"{name} auth menyentuh login atau token")
+            if verb != "status" or {"-t", "--show-token"} & set(args): raise Ask(f"{name} auth touches a login or token")
             return
         if group in FORGE_OK[name] or group in ("co", "pv") or verb in READ or not verb and name == "glab": return
         if name == "gh" and (group, verb) in (("repo", "set-default"), ("repo", "gitignore"), ("repo", "license"), ("cache", "list")): return
-        raise Ask(f"{name} {group} {verb}".strip() + " mengubah data di server")
+        raise Ask(f"{name} {group} {verb}".strip() + " changes data on the server")
 
     def own_image(self, name, args):
         """One picture from the worker's own worktree, uploaded to its own GitLab project. It shows up nowhere until an MR or comment links it."""
@@ -300,27 +300,27 @@ class Guard:
             elif m: method = m[1]
             elif re.match(r"-[fF]|--(?:raw-)?field|--input|--form", x): body = True
         if "graphql" in args:
-            if re.search(r"\bmutation\b", text) or "--input" in text or re.search(r"query=[@$]", text): raise Ask(f"{name} api graphql bisa mengubah data")
-        elif (method or ("POST" if body else "GET")).upper() != "GET": raise Ask(f"{name} api mengubah data di server")
+            if re.search(r"\bmutation\b", text) or "--input" in text or re.search(r"query=[@$]", text): raise Ask(f"{name} api graphql can change data")
+        elif (method or ("POST" if body else "GET")).upper() != "GET": raise Ask(f"{name} api changes data on the server")
 
     def package(self, name, args):
         words = options(args, {"--filter", "-F", "--prefix", "-C", "--cwd", "-w", "--workspace", "--tag", "--registry"})
         if name == "yarn" and words[:1] == ["npm"]: words = words[1:]
         if not words: return
-        if words[0] in ("publish", "unpublish", "deprecate", "dist-tag", "owner", "access", "token", "login", "adduser"): raise Ask(f"{name} {words[0]} mengubah registry paket")
+        if words[0] in ("publish", "unpublish", "deprecate", "dist-tag", "owner", "access", "token", "login", "adduser"): raise Ask(f"{name} {words[0]} changes the package registry")
         if words[0] in ("exec", "dlx", "x"): return self.command(words[1:])
         script = words[1] if words[0] in ("run", "run-script") and words[1:] else words[0]
-        if SCRIPT.search(script) and "--dry-run" not in args: raise Ask(f"menjalankan skrip {script}")
+        if SCRIPT.search(script) and "--dry-run" not in args: raise Ask(f"runs the script {script}")
         for folder in [self.cwd] if self.cwd else []:
             try:
                 with open(os.path.join(folder, "package.json"), encoding="utf-8") as f: body = json.load(f).get("scripts", {}).get(script, "")
             except (OSError, ValueError, AttributeError): break
-            if body and DANGER.search(body): raise Ask(f"skrip {script} berisi aksi keluar")
+            if body and DANGER.search(body): raise Ask(f"the script {script} contains an outbound action")
 
     def mattermost(self, args):
         words = options(args, {"-u", "--url", "-t", "--token", "-p", "--provider", "--team-id", "--channels-config", "--env", "--profile"})
         if words and words[0] in ("send", "reply", "edit", "react", "action", "enable", "tui", "ui", "server") or words[:1] == ["cron"] and words[1:2] != ["list"]:
-            if not {"--help", "-h"} & set(args): raise Ask(f"mattermost {words[0]} bisa mengirim pesan")
+            if not {"--help", "-h"} & set(args): raise Ask(f"mattermost {words[0]} can send a message")
 
     def web(self, name, args):
         urls = [x for x in options(args, {"-H", "--header", "-o", "--output", "-w", "--write-out", "-A", "-u", "--user", "-m", "--max-time", "-b", "-c", "-e", "-x", "--connect-timeout", "--retry", "-X", "--request", "-d", "--data", "--data-raw", "--data-binary", "--data-urlencode", "--json", "-F", "--form", "--form-string", "-T", "--upload-file", "--cacert", "-O" if name == "wget" else "--"})]
@@ -330,14 +330,14 @@ class Guard:
             if m: method = m[1]
             elif x in ("-X", "--request", "--method"): method = (args[i + 1:] or ["?"])[0]
             elif re.match(r"--(?:data|json|form|upload-file|post|body)", x) or name == "curl" and re.match(r"-[a-zA-Z]*[dFT]", x) and not x.startswith("--"): sends = True
-            elif x in ("-K", "--config"): raise Ask("curl membaca perintah dari file")
+            elif x in ("-K", "--config"): raise Ask("curl reads its options from a file")
         if name in ("http", "https", "xh"):
             if urls and re.fullmatch(r"[A-Za-z]+", urls[0]) and urls[1:]: method, urls = urls[0], urls[1:]
             sends = any(re.search(r"^[\w-]+:?=", x) for x in urls[1:]); urls = urls[:1]
         if method.upper() in ("GET", "HEAD", "OPTIONS"): sends = False
         elif method: sends = True
         elif "-G" in args or "--get" in args: sends = False
-        if sends and not (urls and all(LOCAL.match(u) and "@" not in u for u in urls)): raise Ask("mengirim data ke server")
+        if sends and not (urls and all(LOCAL.match(u) and "@" not in u for u in urls)): raise Ask("sends data to a server")
 
 
 def mcp(tool, local=()):
@@ -348,7 +348,7 @@ def mcp(tool, local=()):
     words = [w.lower() for w in words]
     names = {w.lower() for w in re.findall(r"[A-Za-z]+", server)}
     while len(words) > 1 and words[0] in names: words = words[1:]
-    if not words or words[0] not in MCP_READ: raise Ask(f"tool {action} di {server} bisa mengubah data di luar")
+    if not words or words[0] not in MCP_READ: raise Ask(f"the tool {action} on {server} can change data elsewhere")
 
 
 def worker_of(session, item=None):
@@ -376,11 +376,11 @@ def judge(d, item=None):
 def main():
     item = sys.argv[2] if sys.argv[1:2] == ["--deny"] else None
     why = judge(json.load(sys.stdin), item)
-    if why and item: print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": f"Pengaman: {why}. Agent ini tidak bisa menjalankannya. Jangan cari jalan lain: catat lewat tracker.py dengan --decision, lalu koordinator yang menjalankannya setelah disetujui."}}, ensure_ascii=False))
-    elif why: print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": f"Pengaman: {why}. Setujui hanya kalau ini memang yang kamu mau."}}, ensure_ascii=False))
+    if why and item: print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": f"Guard: {why}. This agent can't run it. Don't look for another way: log it through tracker.py with --decision, and the coordinator runs it once it is approved."}}, ensure_ascii=False))
+    elif why: print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": f"Guard: {why}. Approve only if this is really what you want."}}, ensure_ascii=False))
 
 
 if __name__ == "__main__":
     try: main()
     except Exception as e:  # exit 2 blocks the call; any other failure would let it through
-        print(f"Pengaman gagal memeriksa ({type(e).__name__}), jadi aksi ini ditahan.", file=sys.stderr); raise SystemExit(2)
+        print(f"The guard's check failed ({type(e).__name__}), so this action is held.", file=sys.stderr); raise SystemExit(2)

@@ -1,6 +1,6 @@
 {
   "title": "Mattermost",
-  "description": "Mention dan DM yang belum dibalas masuk ke Inbox. Butuh CLI mattermost-agent (https://github.com/egagofur/Mattermost-Agent) yang sudah login.",
+  "description": "Puts unanswered mentions and DMs in the Inbox. Needs the mattermost-agent CLI (https://github.com/egagofur/Mattermost-Agent), already logged in.",
   "defaults": {
     "enabled": false,
     "command": "mattermost",

@@ -68,12 +68,12 @@ class Slack(Base):
         self.talk = {"C1": [{"ts": root, "user": "UME", "text": "awal"}, {"ts": m, "user": "U1", "text": "x"}],
                      "D1": [{"ts": d, "user": "U2", "text": "jadi kapan?"}, {"ts": ts(550), "user": "U2", "text": "halo <@UME>"}, {"ts": ts(800), "user": "UME", "text": "lama"}]}
         self.enable()
-        self.assertIn("login sebagai saya di Contoh. 24h terakhir: 1 mention, 1 pesan DM", self.slack("check", "slack"))
+        self.assertIn("logged in as saya at Contoh. Last 24h: 1 mention, 1 DM.", self.slack("check", "slack"))
         self.slack("refresh"); self.slack("refresh")
         dm, a = sorted(self.inbox(), key=lambda i: i["ext"])
         self.assertEqual((a["title"], a["source"], a["ext"]), ("ani: bisa cek ini (https://x.test/a) & itu?", "Slack · #umum", f"slack:thread-C1-{root}"))
         self.assertTrue(a["links"][0]["url"].startswith("https://contoh.slack.com/"))
-        self.assertEqual((dm["title"], dm["source"], dm["ask"]), ("budi: jadi kapan?", "Slack · DM", "halo @seseorang\njadi kapan?"))
+        self.assertEqual((dm["title"], dm["source"], dm["ask"]), ("budi: jadi kapan?", "Slack · DM", "halo @someone\njadi kapan?"))
         # answered in Slack, and already outside the search window: the open items still close
         self.mentions, self.dms = [], []
         self.talk["C1"].append({"ts": ts(60), "user": "UME", "text": "beres"}); self.talk["D1"].insert(0, {"ts": ts(50), "user": "UME", "text": "besok"})
@@ -115,7 +115,7 @@ class Slack(Base):
 
     def test_no_write_method(self):
         code = f"import runpy; runpy.run_path({self.rani + '/adapters/slack/adapter.py'!r})['call']('x', 'chat.postMessage')"
-        self.assertIn("hanya membaca", self.run_py("-c", code, ok=False)); self.assertEqual(self.calls, [])
+        self.assertIn("read-only", self.run_py("-c", code, ok=False)); self.assertEqual(self.calls, [])
 
     def test_redirect_is_not_followed(self):
         self.enable(); self.special["auth.test"] = (302, {"Location": self.api + "search.messages"}, {})
@@ -123,16 +123,16 @@ class Slack(Base):
 
     def test_errors_name_the_scope(self):
         self.enable(); self.special["search.messages"] = (200, {}, {"ok": False, "error": "missing_scope", "needed": "search:read"})
-        self.assertIn("missing_scope (butuh scope search:read)", self.slack("refresh", ok=False)); self.assertIn("missing_scope", self.slack("list"))
+        self.assertIn("missing_scope (needs scope search:read)", self.slack("refresh", ok=False)); self.assertIn("missing_scope", self.slack("list"))
 
     def test_token_in_config_is_refused(self):
-        self.assertIn("slack | nonaktif", self.slack("list"))
+        self.assertIn("slack | disabled", self.slack("list"))
         before = self.get("rani ku/config.json")
         for bad in (f"token_command=echo {TOKEN}", f"token={TOKEN}", TOKEN, "ignore_users=xoxb-rahasia"):
             self.slack("enable", "slack", "--set", bad, ok=False)
         self.assertEqual(self.get("rani ku/config.json"), before)
         cfg = json.loads(before); cfg["adapters"] = {"slack": {"enabled": True, "token": "xoxc-rahasia"}}; self.put("rani ku/config.json", json.dumps(cfg))
-        for cmd in (["check", "slack"], ["refresh"], ["enable", "slack"]): self.assertIn("token Slack di pengaturan", self.slack(*cmd, ok=False))
+        for cmd in (["check", "slack"], ["refresh"], ["enable", "slack"]): self.assertIn("Slack token in the settings", self.slack(*cmd, ok=False))
         self.assertEqual(self.calls, [])
 
     def test_token_command_problems_do_not_leak(self):
@@ -143,7 +143,7 @@ class Slack(Base):
         cfg = json.loads(self.get("rani ku/config.json")); cfg["adapters"]["slack"]["token_command"] = ["cat", self.tmp + "/simpanan; touch " + self.tmp + "/kena"]
         self.put("rani ku/config.json", json.dumps(cfg)); self.slack("check", "slack", ok=False); self.assertFalse(os.path.exists(self.tmp + "/kena"))
         cfg["adapters"]["slack"]["token_command"] = ["cat", self.tmp + "/simpanan"]; self.put("rani ku/config.json", json.dumps(cfg))
-        self.keep(TOKEN); self.assertIn("Slack siap", self.slack("check", "slack"))
+        self.keep(TOKEN); self.assertIn("Slack is ready", self.slack("check", "slack"))
 
 
 if __name__ == "__main__":

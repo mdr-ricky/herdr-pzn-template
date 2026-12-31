@@ -86,8 +86,8 @@ class Install(Base):
     def test_laptop_mode(self):
         self.install(); cfg = lambda: json.loads(self.get("rani ku/config.json"))
         self.assertEqual((cfg()["laptop"], cfg()["max_workers"]), ("auto", None))
-        self.assertIn("dipilih dari RAM", self.rani_py("laptop", "status"))
-        self.assertIn("Programmer Gaji UMR (dipilih manual", self.rani_py("laptop", "set", "programmer-gaji-umr")); self.rani_py("snapshot")
+        self.assertIn("picked from RAM", self.rani_py("laptop", "status"))
+        self.assertIn("Minimum-Wage Programmer (set by hand", self.rani_py("laptop", "set", "programmer-gaji-umr")); self.rani_py("snapshot")
         snap = json.loads(self.get("rani ku/data/snapshot.json"))["config"]
         self.assertEqual((snap["max_workers"], snap["mode"]["mcp"], snap["mode"]["poll"], snap["notify"]["minutes"]), (3, False, 15, 15))
         self.install("--laptop", "orang-have"); self.rani_py("snapshot"); snap = json.loads(self.get("rani ku/data/snapshot.json"))["config"]
@@ -125,13 +125,13 @@ class Adapter(Base):
     def mention(self, at=1000, replied=False, text="@saya **bisa** cek?"): return {"id": f"p{at}", "rootId": "root", "channelId": "ch", "username": "ani", "message": text, "createAt": at, "hasReplied": replied}
 
     def test_off_by_default(self):
-        self.assertIn("nonaktif", self.rani_py("adapter", "list")); self.rani_py("adapter", "refresh")
+        self.assertIn("disabled", self.rani_py("adapter", "list")); self.rani_py("adapter", "refresh")
         self.assertFalse(os.path.exists(os.path.join(self.rani, "data", "inbox.json")))
         self.rani_py("snapshot"); self.assertEqual(json.loads(self.get("rani ku/data/snapshot.json"))["adapters"][0]["enabled"], False)
 
     def test_flow(self):
         self.rani_py("adapter", "enable", "mattermost", "--set", f"command='{self.bin}'", "--set", "url=https://chat.test")
-        self.assertTrue(self.rani_py("adapter", "check", "mattermost", ok=False).startswith("Belum siap: mattermost whoami"))
+        self.assertTrue(self.rani_py("adapter", "check", "mattermost", ok=False).startswith("Not ready: mattermost whoami"))
         self.mm([self.mention()], [("me", 1, "halo"), ("u1", 2000, "jadi kapan?")])
         self.assertIn("saya", self.rani_py("adapter", "check", "mattermost"))
         self.rani_py("adapter", "refresh"); self.rani_py("adapter", "refresh")

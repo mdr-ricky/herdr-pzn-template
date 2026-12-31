@@ -1,4 +1,4 @@
-"""Slack lewat Web API. Hanya membaca; token diambil dari token_command tiap kali jalan dan tidak pernah disimpan atau dicetak."""
+"""Slack through the Web API. Read-only; the token comes from token_command on every run and is never stored or printed."""
 import datetime, html, json, re, shlex, sys, time, urllib.error, urllib.parse, urllib.request
 
 API = "https://slack.com/api/"
@@ -15,7 +15,7 @@ class Failed(RuntimeError):
 
 
 class Limited(Exception):
-    def __init__(self, wait): super().__init__(f"Slack minta jeda {wait} detik, coba lagi nanti"); self.wait = wait
+    def __init__(self, wait): super().__init__(f"Slack asked for a {wait}-second pause, try again later"); self.wait = wait
 
 
 class Stay(urllib.request.HTTPRedirectHandler):
@@ -28,7 +28,7 @@ OPENER = urllib.request.build_opener(Stay)
 
 def validate(cfg):
     if re.search(r"xox[abcdeprs][-.]|xapp-", json.dumps(cfg), re.I):
-        raise ValueError("ada token Slack di pengaturan. Token tidak boleh ditulis di config: hapus dari sana, cabut di Slack, lalu simpan yang baru lewat token_command (lihat GUIDE.md)")
+        raise ValueError("there is a Slack token in the settings. Tokens must not be written in the config: delete it there, revoke it in Slack, then store a new one through token_command (see GUIDE.md)")
 
 
 def token(cfg, core):
@@ -36,8 +36,8 @@ def token(cfg, core):
     cmd = cfg["token_command"] or STORED.get(sys.platform, "secret-tool lookup service rani-slack")
     r = core.sh(cmd if isinstance(cmd, list) else shlex.split(cmd))
     # Neither the output nor the error text of that command is ever shown.
-    if r.returncode or not r.stdout.strip(): raise RuntimeError("token_command tidak memberi token. Simpan dulu tokennya, caranya di GUIDE.md")
-    if not re.fullmatch(r"(xoxe\.)?xoxp-[A-Za-z0-9-]+", r.stdout.strip()): raise RuntimeError("token_command harus mencetak User OAuth Token (awalan xoxp-) saja, bukan token bot atau teks lain")
+    if r.returncode or not r.stdout.strip(): raise RuntimeError("token_command returned no token. Store the token first, GUIDE.md shows how")
+    if not re.fullmatch(r"(xoxe\.)?xoxp-[A-Za-z0-9-]+", r.stdout.strip()): raise RuntimeError("token_command must print only the User OAuth Token (starts with xoxp-), not a bot token or other text")
     return r.stdout.strip()
 
 
@@ -47,7 +47,7 @@ def seconds(headers):
 
 
 def call(key, method, **args):
-    if method not in READS: raise ValueError("slack: hanya membaca")
+    if method not in READS: raise ValueError("slack: read-only")
     req = urllib.request.Request(API + method + "?" + urllib.parse.urlencode(args), headers={"Authorization": "Bearer " + key})
     try:
         with OPENER.open(req, timeout=10) as r: data, headers = json.loads(r.read()), r.headers
@@ -55,18 +55,18 @@ def call(key, method, **args):
         e.close()
         if e.code == 429: raise Limited(seconds(e.headers)) from None
         raise Failed(method, f"HTTP {e.code}") from None
-    except OSError as e: raise Failed(method, "tidak tersambung", f" ({getattr(e, 'reason', None) or type(e).__name__})") from None
-    except ValueError: raise Failed(method, "jawaban tidak terbaca") from None
+    except OSError as e: raise Failed(method, "not connected", f" ({getattr(e, 'reason', None) or type(e).__name__})") from None
+    except ValueError: raise Failed(method, "unreadable answer") from None
     if data.get("ok"): return data
     code = re.sub(r"[^\w.-]", " ", str(data.get("error")))[:60]
     if code == "ratelimited": raise Limited(seconds(headers))
-    raise Failed(method, code, f" (butuh scope {re.sub(r'[^a-z:,.]', '', str(data['needed']))[:80]})" if data.get("needed") else "")
+    raise Failed(method, code, f" (needs scope {re.sub(r'[^a-z:,.]', '', str(data['needed']))[:80]})" if data.get("needed") else "")
 
 
 def search(key, cfg, me):
     """Messages from others in the window: those naming the owner, and all DMs. Newest first."""
     m = re.fullmatch(r"(\d{1,4})([hd])", cfg["since"])
-    if not m: raise ValueError("since: tulis seperti 24h atau 3d")
+    if not m: raise ValueError("since: write it like 24h or 3d")
     start = time.time() - int(m[1]) * (3600 if m[2] == "h" else 86400)
     day = datetime.date.fromtimestamp(start) - datetime.timedelta(days=2)  # after: is by day and excludes that day; exact cut below
     found = {}
@@ -81,7 +81,7 @@ def search(key, cfg, me):
 
 
 def plain(text, users):
-    text = re.sub(r"<@(\w+)(?:\|([^>]*))?>", lambda m: "@" + (m[2] or users.get(m[1]) or "seseorang"), text or "")
+    text = re.sub(r"<@(\w+)(?:\|([^>]*))?>", lambda m: "@" + (m[2] or users.get(m[1]) or "someone"), text or "")
     text = re.sub(r"<[#!]([^>|]*)(?:\|([^>]*))?>", lambda m: m[2] or m[1], text)
     return html.unescape(re.sub(r"<([^>|]+)(?:\|([^>]*))?>", lambda m: f"{m[2]} ({m[1]})" if m[2] else m[1], text))
 
@@ -133,9 +133,9 @@ def collect(key, cfg, state, waiting, core, rows):
         if answered: rows.append({"key": k, "answered": True}); continue
         if not x: continue  # still open, nothing newer to show
         last = new[-1]
-        who = users.get(last.get("user")) or last.get("username") or "seseorang"
+        who = users.get(last.get("user")) or last.get("username") or "someone"
         url = x.get("permalink") or ""
-        rows.append({"key": k, "title": f"{who}: {title(core, last.get('text'), users) or ('kirim lampiran' if x['dm'] else 'mention kamu')}", "from": who,
+        rows.append({"key": k, "title": f"{who}: {title(core, last.get('text'), users) or ('sent an attachment' if x['dm'] else 'mentioned you')}", "from": who,
                      "source": "Slack · DM" if x["dm"] else f"Slack · #{x['channel'].get('name') or '?'}", "ask": "\n".join(plain(p.get("text"), users) for p in new[-5:])[:1500],
                      "url": url if url.startswith("https://") else "", "at": float(last["ts"]), "answered": False})
 
@@ -143,5 +143,5 @@ def collect(key, cfg, state, waiting, core, rows):
 def check(cfg, core):
     key = token(cfg, core)
     who = call(key, "auth.test")
-    found = search(key, cfg, who["user_id"])
-    return f"Slack siap, login sebagai {who.get('user', '?')} di {who.get('team', '?')}. {cfg['since']} terakhir: {sum(not x['dm'] for x in found)} mention, {sum(x['dm'] for x in found)} pesan DM."
+    found = search(key, cfg, who["user_id"]); dms = sum(x["dm"] for x in found); mentions = len(found) - dms
+    return f"Slack is ready, logged in as {who.get('user', '?')} at {who.get('team', '?')}. Last {cfg['since']}: {mentions} mention{'' if mentions == 1 else 's'}, {dms} DM{'' if dms == 1 else 's'}."

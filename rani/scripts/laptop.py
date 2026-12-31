@@ -1,4 +1,4 @@
-"""Mode laptop: seberapa banyak RAM yang boleh dipakai agent. `auto` memilih dari RAM komputer ini."""
+"""Laptop mode: how much RAM the agents may use. `auto` picks from this computer's RAM."""
 import argparse, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import core
@@ -14,10 +14,10 @@ def main():
         # launchd keeps the interval it was started with
         if core.CFG["notify"]["enabled"] and sys.platform == "darwin":
             r = core.sh([sys.executable, "-I", os.path.join(core.ROOT, "scripts", "notify.py"), "enable"], timeout=60)
-            if r.returncode: raise SystemExit("Mode tersimpan, tapi jadwal notifikasi gagal diperbarui: " + r.stderr.strip())
+            if r.returncode: raise SystemExit("The mode is saved, but the notification schedule could not be updated: " + r.stderr.strip())
     m = core.CFG["mode"]
-    print(f"Mode laptop: {m['title']} ({'dipilih dari RAM' if core.CFG['laptop'] == 'auto' else 'dipilih manual'}, RAM {m['ram']} GB) | maks {core.CFG['max_workers']} worker | server MCP {'nyala' if m['mcp'] else 'mati'} | cek data tiap {m['poll']} menit")
-    if a.cmd == "set": print("Berlaku untuk sesi yang dibuka mulai sekarang.")
+    print(f"Laptop mode: {m['title']} ({'picked from RAM' if core.CFG['laptop'] == 'auto' else 'set by hand'}, RAM {m['ram']} GB) | worker limit {core.CFG['max_workers']} | MCP servers {'on' if m['mcp'] else 'off'} | checks for data every {m['poll']} min")
+    if a.cmd == "set": print("Applies to sessions opened from now on.")
 
 
 main()
