@@ -238,10 +238,10 @@ Before Rani or a worker runs a shell command or an MCP tool, a hook (`~/rani/scr
 - publishing packages, pushing images, deploys, `ssh`, and sending files to another computer
 - sending messages, and requests that carry data to a server other than localhost
 - MCP tools that aren't read tools, except servers in `local_mcp`
-- changes to what decides the rules: Rani's folders, `~/.claude*`, a project's `.claude/settings.json`, Herdr's folder (`~/.config/herdr-app`) and LaunchAgents, whether through a file tool (Edit, Write, NotebookEdit) or a shell command, and running this template's `install.py`
+- changes to what decides the rules: Rani's folders, `~/.claude*`, a project's `.claude/settings.json`, Herdr's folder (`~/.config/herdr-app`) and LaunchAgents, whether through a file tool (Edit, Write, NotebookEdit), a local MCP tool, a shell command or a script; `claude config set`, `claude mcp add` and the like; and running this template's `install.py`
 - giving a session a worker's identity (`worker.py relink`), changing profiles, and starting a worker on a repo that seems to belong to another profile
 
-Reading those places is never held, and neither is writing Claude's memory (`projects/*/memory`), its plans, Rani's reports (`~/rani/data/reports/`), or files in a worker's own worktree. Rani's scripts change their own data without a question.
+A program the guard doesn't know is asked about when it is given a path there, because it might change it. Reading with common tools (`cat`, `grep`, `jq`, `diff`, `ls` and so on) is never held, and neither is writing Claude's memory (`projects/*/memory`), its plans, Rani's reports (`~/rani/data/reports/`), or files in a worker's own worktree. Rani's scripts change their own data without a question.
 
 When a profile names a GitHub account, the guard also checks the real login before any `gh` command, asks if it is wrong or can't be checked, and names the account in its question.
 

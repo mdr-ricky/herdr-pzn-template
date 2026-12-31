@@ -39,6 +39,9 @@ helm --unknown list uninstall x
 vercel --token list deploy
 kubectl delete pod --grace-period -h
 eas build --auto-submit
+helm upgrade x chart --version 1.2.3
+gcloud app deploy app.yaml --version v1
+aws rds delete-db-instance --db-instance-identifier --help
 """.strip().split("\n")
 
 CLOUD_PASS = r"""
@@ -80,6 +83,9 @@ helm --kube-context x list
 helm repo add a https://a.example
 terraform -chdir=x plan
 terraform init
+terraform --version
+aws --version
+kubectl --help
 supabase start
 eas build:list
 """.strip().split("\n")
@@ -138,6 +144,20 @@ wget --method=GET --body-file=x https://a.example
 http GET https://a.example a=1
 npm --otp 123456 publish
 npm --unknown x publish
+npm --silent --otp 123456 publish
+npm --silent --unknown a --other b publish
+mattermost --a x --b y send town hello
+git push --push-opt --dry-run origin main
+git push --dry-run -qo x origin main
+gh release create v1 --notes --version
+curl -G -F a=@b https://a.example
+curl -G -T b https://a.example
+curl -G --dat @b https://a.example
+curl -G --data-url a@b https://a.example
+curl --conf x https://a.example
+curl --prox http://proxy.example -d a=1 http://localhost/
+http GET https://a.example @file
+http GET https://a.example a.b=1
 mattermost --unknown x send town hello
 """.strip().split("\n")
 
@@ -179,6 +199,10 @@ curl --request GET --url https://a.example
 http GET https://a.example q==x
 npm --prefix x run build
 npm --silent test
+npm --if-present run build
+http GET https://a.example Accept:x
+curl --compressed --fail --silent https://a.example
+gh --version
 mattermost --json read town
 """.strip().split("\n")
 

@@ -215,14 +215,16 @@ def quoted(text):
 
 
 def split(text):
-    """Simple commands as (words, piped_into, files it writes to)."""
+    """Simple commands as (words, piped_into, files it writes to, the subshells it is in, the operator after it)."""
     lex = shlex.shlex(quoted(text), posix=True, punctuation_chars=";|&()<>")
     lex.whitespace_split, lex.commenters = True, ""
-    out, cur, files, piped, skip = [], [], [], False, ""
-    def end():
-        nonlocal cur, files
-        if cur or files: out.append((cur, piped, files))
+    out, cur, files, piped, skip, inside, count = [], [], [], False, "", (), 0
+    def end(op=""):
+        nonlocal cur, files, inside, count
+        if cur or files: out.append((cur, piped, files, inside, op))
         cur, files = [], []
+        if op == "(": count += 1; inside += (count,)
+        elif op == ")": inside = inside[:-1]
     for raw in lex:
         w = raw.translate(UNMARK)
         if skip:
@@ -236,7 +238,7 @@ def split(text):
                 if cur and cur[-1].isdigit(): cur.pop()
                 skip = op if raw == w else "quoted"
             else:
-                end(); piped = op in ("|", "|&"); skip = ""
+                end(op); piped = op in ("|", "|&"); skip = ""
     end()
     return out
 
@@ -290,9 +292,31 @@ NOT_GROUPS = {"access", "process", "compress", "ssh-keys-add"}
 CHANGE = re.compile(r"(?:push|deploy|apply|publish|reconcile)$")
 
 
+PUSH_PLAIN = {"-u", "--set-upstream", "-q", "--quiet", "-v", "--verbose", "--progress", "--no-progress", "--porcelain", "--tags", "--follow-tags", "--all", "--mirror", "--prune", "--atomic", "--no-verify", "--verify", "-f", "--force", "--force-with-lease", "--force-if-includes", "-d", "--delete", "--push-option", "--repo", "--thin", "--no-thin"}
+CURL_LONG = ["--data", "--data-ascii", "--data-binary", "--data-raw", "--data-urlencode", "--json", "--form", "--form-string", "--upload-file", "--config", "--proxy", "--preproxy", "--socks4", "--socks4a", "--socks5", "--socks5-hostname", "--resolve", "--connect-to", "--request", "--url", "--get"]
+
+
+def full_curl(x):
+    """curl takes the start of a long option for the whole one."""
+    name, eq, value = x.partition("=")
+    return x if not re.match(r"--\w{2}", x) or name in CURL_LONG else next((o for o in CURL_LONG if o.startswith(name)), name) + eq + value
+
+
+def commands(args, valued=(), plain=()):
+    """The words from the program's command on. After an option the guard doesn't know, the next word may be its value, so what follows counts as well."""
+    spots, skip = [], False
+    for i, x in enumerate(args):
+        if skip: skip = False
+        elif x.startswith("-") and x != "-": skip = x in valued
+        else: spots.append(i)
+    for k, i in enumerate(spots):
+        yield [args[j] for j in spots[k:]]
+        if not i or not args[i - 1].startswith("-") or "=" in args[i - 1] or args[i - 1] in plain or args[i - 1] == "--": break
+
+
 def cloud_reads(name, args):
     """Whether a cloud command only reads or works here. Only the command's own words count, never the value of an option or a name given to it."""
-    if wants_help(args, "--help", "-h", "--version") and name != "aws" or args[-1:] in (["--help"], ["--version"]) and len(options(args)) < 3: return True
+    if wants_help(args, "--help", *([] if name == "aws" else ["-h"])) or not options(args) and "--version" in args: return True
     words, rest, started, odd = [], list(args), False, False
     while rest:
         x = rest.pop(0)
@@ -319,7 +343,10 @@ def cloud_reads(name, args):
 
 
 class Guard:
-    def __init__(self, cwd, worker=None, strict=False): self.cwd, self.worker, self.strict, self.depth, self.whole, self.bare, self.known, self.simple, self.vars = cwd, worker, strict, 0, "", False, None, False, {}
+    def __init__(self, cwd, worker=None, strict=False):
+        self.cwd, self.worker, self.strict, self.depth, self.whole, self.bare, self.known, self.simple, self.vars = cwd, worker, strict, 0, "", False, None, False, {}
+        # Where a relative path may lead: more than one folder when a `cd` may have failed, None when it can't be read. `self.cwd` is stricter and decides about pushes.
+        self.at, self.stack, self.last, self.left, self.script, self.looked = [cwd], [], [cwd], [cwd], False, set()
 
     def seen(self): return self.whole + "\n" + joined(self.whole)
 
@@ -327,30 +354,57 @@ class Guard:
 
     def unsure(self, why):
         """Claude's own permission check still judges what passes here; agents without one stay strict."""
+        if self.script: return  # a script that only might do something is not worth a question
         if self.strict or OUTWARD.search(self.seen()): raise Ask(why)
 
     def own_tree(self): return self.worker["worktree"] if self.worker else None
 
     def writes(self, words, whole=False):
         """Hold a change to the guard itself, Claude's settings and the like."""
-        for x in words:
-            paths = places.resolve(x, self.cwd, self.vars)
+        for x, at in ((x, d) for x in words for d in self.at):
+            paths = places.resolve(x, at, self.vars)
             if paths is None and places.mentioned(self.seen()): raise Ask(f"may change Claude's settings or Rani's files ({x})")
             for p in paths or []:
                 why = places.protected(p, self.own_tree(), whole)
                 if why: raise Ask(f"changes {why} ({os.path.basename(p.rstrip('/'))})")
 
+    def paths(self, word): return [p for d in self.at for p in places.resolve(word, d, self.vars) or []]
+
+    def project_settings(self, name, args):
+        """A whole .claude folder put in place: it may bring settings that turn hooks off."""
+        words = places.operands(args, places.VALUED.get(name, ()))
+        if name not in places.LAST | {"mv", "ln"} or len(words) < 2: return
+        for to in map(os.path.normpath, self.paths(words[-1])):
+            for x in words[:-1]:
+                for source in self.paths(x):
+                    base = os.path.basename(to).casefold() == ".claude" and (x.endswith(("/", "/.")) or not os.path.isdir(to) or name == "ln")
+                    if (base or os.path.isdir(to) and os.path.basename(source).casefold() == ".claude") and any(os.path.exists(os.path.join(source, f)) for f in ("settings.json", "settings.local.json")): raise Ask("changes a project's Claude settings (.claude)")
+
+    def enter(self, name, args, after):
+        """Follow cd, pushd and popd."""
+        old, words = self.at, [x for x in options(args) if x] if "-" not in args else ["-"]
+        if name == "popd": new = self.stack.pop() if self.stack else [None]
+        elif words[:1] == ["-"]: new = self.last
+        else:
+            to = words[0] if words else "~"
+            new = list(dict.fromkeys(p for d in old for p in places.resolve(to, d, self.vars) or [None]))
+            if name == "pushd": self.stack.append(old)
+        # A folder that isn't there leaves the shell where it was, unless `&&` stops it.
+        if after != "&&" and not all(d and os.path.isdir(d) for d in new): new = list(dict.fromkeys([*new, *old]))
+        self.at, self.last = new, old
+
     def shell(self, text, cwd=None):
         if not self.depth:  # Read it twice: line by line, and as the shell does. What either reading holds is held.
             start = self.cwd
-            for self.simple in (True, False): self.cwd, self.vars = start, {}; self.read(text, cwd)
+            for self.simple in (True, False): self.cwd, self.vars, self.at, self.stack, self.last, self.looked = start, {}, [start], [], [start], set(); self.read(text, cwd)
         else: self.read(text, cwd)
 
     def read(self, text, cwd):
         self.depth += 1
         if text not in self.whole: self.whole += "\n" + text  # an alias or a script adds its own text
         if self.depth > 8: raise Ask("the command is nested too deeply")
-        before, self.cwd = self.cwd, cwd or self.cwd
+        before, was, self.cwd = self.cwd, self.at, cwd or self.cwd
+        if cwd: self.at = [cwd]
         if self.simple: line, bodies = heredocs(text)
         else:
             line, bodies, closed = as_shell(text)
@@ -365,10 +419,17 @@ class Guard:
         except ValueError:  # an apostrophe in a comment is the usual cause
             try: commands = split(lines(re.sub(r"(?m)(^|\s)#.*$", "", plain)) if self.simple else plain)
             except ValueError: self.unsure("the quoting in this command can't be read"); commands = []
-        for words, piped, files in commands:
+        saved = []  # the folders to go back to when a subshell ends
+        for words, piped, files, inside, after in commands:
+            while saved and saved[-1][0] != inside[:len(saved[-1][0])]: self.at = saved.pop()[1]
+            if inside and (not saved or saved[-1][0] != inside): saved.append((inside, self.at))
             self.writes(files)
-            self.command(words, piped, bodies, text)
-        if self.depth > 1: self.cwd = before
+            here = self.at
+            self.command(words, piped, bodies, text, after)
+            if piped or after in ("|", "|&", "&"): self.at = here  # its own process
+        while saved: self.at = saved.pop()[1]
+        self.left = self.at
+        if self.depth > 1: self.cwd, self.at = before, was
         self.depth -= 1
 
     def code(self, text):
@@ -377,10 +438,16 @@ class Guard:
     def inline(self, text):
         """Code written in the command itself."""
         self.code(text)
-        why = places.code_changes(text, self.cwd, self.own_tree())
+        why = next((w for d in self.at for w in [places.code_changes(text, d, self.own_tree())] if w), None)
         if why: raise Ask(f"this code changes {why}")
 
-    def command(self, words, piped=False, bodies=(), text=""):
+    def stored(self, text):
+        """Code in a script file."""
+        self.code(text)
+        why = places.script_changes(text, self.at[0], self.own_tree())
+        if why: raise Ask(f"this script changes {why}")
+
+    def command(self, words, piped=False, bodies=(), text="", after=""):
         env, fed = {}, False
         if words[:1] == ["for"] and words[2:3] == ["in"]: self.vars[words[1]] = "{" + ",".join(words[3:]) + "}" if len(words) > 4 else "".join(words[3:])
         while words:
@@ -390,16 +457,17 @@ class Guard:
                 env[m[1]] = m[2]; words = words[1:]; continue
             name = os.path.basename(words[0])
             if name not in WRAP: break
-            fed |= name == "xargs"
+            if name == "xargs": fed = "placed" if any(re.match(r"-[A-Za-z0]*[IJ]|--replace", x) for x in words) else "last"
             rest, valued = words[1:], WRAP[name]
             # These drop the session's environment, and with it the profile's GitHub login.
             if name in ("sudo", "doas"): self.bare = True
             if name == "env":
                 rest, bare, folder = env_words(rest); self.bare |= bare
                 if folder:  # only for this one command
+                    was, self.at = self.at, [p for d in self.at for p in places.resolve(folder, d, self.vars) or [None]]
                     before, self.cwd = self.cwd, os.path.realpath(os.path.join(self.cwd or "/", folder)) if self.cwd or os.path.isabs(folder) else None  # chdir follows links before "..", unlike cd
                     try: return self.command([*(f"{k}={v}" for k, v in env.items()), *rest], piped, bodies, text)
-                    finally: self.cwd = before
+                    finally: self.cwd, self.at = before, was
             if name == "command" and rest[:1] and rest[0] in ("-v", "-V"): return
             if name == "mise" or name == "direnv" or name == "op": rest = rest[rest.index("--") + 1:] if "--" in rest else rest[1:]
             while name != "env" and rest and rest[0].startswith("-"):
@@ -417,21 +485,34 @@ class Guard:
         name, args = os.path.basename(words[0]), words[1:]
         if "$" in words[0]: return self.unsure("the program's name is only known when it runs")
         base = re.sub(r"[\d.]+$", "", name)
-        files, whole = places.written(name, args, lambda x: any(map(os.path.isdir, places.resolve(x, self.cwd, self.vars) or [])))
+        files, whole = places.written(name, args, lambda x: any(map(os.path.isdir, self.paths(x))))
         self.writes(files, whole)
-        if fed and (name.lower() in places.ALL | places.LAST or files) and places.mentioned(self.seen()): raise Ask("may change Claude's settings or Rani's files")
+        self.project_settings(name, args)
+        inplace = name.lower() in places.ALL or name in ("sed", "gsed", "perl", "ruby") and any(places.IN_PLACE.match(x) for x in args) or name in ("awk", "gawk") and "inplace" in args
+        if fed:  # the files come from another command
+            if inplace: self.writes(["."])
+            if (inplace or files and not (name in places.LAST and fed == "placed") or name in places.LAST and fed == "last" or name.lower() not in places.KNOWN) and places.mentioned(self.seen()): raise Ask("may change Claude's settings or Rani's files")
+        code = base in CODE or base in ("tsx", "ts-node")
+        if not code and name not in SHELLS: self.writes(places.given_to(name, args, self.at))
+        if name in ("cd", "pushd", "popd"): self.enter(name, args, after)
         if name == "cd" or name == "pushd":
             to = (options(args) or ["~"])[0]
             self.cwd = os.path.normpath(os.path.join(self.cwd, os.path.expanduser(to))) if self.cwd and not re.search(r"[$`*?]", to) and to != "-" else None
-        elif name == "eval": self.shell(" ".join(args))
+        elif name == "eval": self.shell(" ".join(args)); self.at = self.left
         elif name in SHELLS or name in ("source", "."): self.run_shell(name, args, piped, bodies, text)
         elif base in CODE and not (base == "bun" and args[:1] and args[0] in ("run", "publish", "x")):
             if "-m" in args and base == "python": return self.command(args[args.index("-m") + 1:])
             for i, x in enumerate(args):
-                if x in ("-c", "-e", "-p", "-r", "--eval", "--print", "eval") and args[i + 1:]: self.inline(args[i + 1])
+                if x in ("-c", "-e", "-p", "-r", "--eval", "--print", "eval") and args[i + 1:]:
+                    self.inline(args[i + 1])
+                    if places.CHANGES.search(args[i + 1]): self.writes(places.given_to(base, args[i + 2:], self.at)); break
             if "<<<" in text: self.inline(text)
             if not options(args) or "-" in args: self.inline("\n".join(bodies) + (text if piped else ""))
-            else: self.file(options(args)[0], self.code)
+            else:
+                script = options(args)[0]
+                self.file(script, self.stored)
+                if not any(self.own_script(p) for p in self.paths(script)) and not any(x in ("-c", "-e", "-p", "-r", "--eval", "--print", "eval") or re.match(r"-[a-z]*e$", x) for x in args): self.writes(places.given_to(base, args[args.index(script) + 1:], self.at))
+        elif name == "claude": self.claude(args)
         elif name == "git": self.git(args, env)
         elif name in ("gh", "glab"): self.forge(name, args)
         elif name in ("npm", "pnpm", "yarn", "bun"): self.package(name, args)
@@ -466,6 +547,14 @@ class Guard:
                     self.command(rest)
                     if any("{}" in x for x in rest): self.command([y for x in rest for y in (where if x == "{}" else [x])])
 
+    def claude(self, args):
+        """Claude's own commands that change its settings, servers, plugins or login."""
+        words = options(args)[:4]
+        for i, x in enumerate(words[:2]):
+            verb = words[i + 1] if words[i + 1:] else ""
+            if x in ("install", "update", "upgrade", "setup-token", "migrate-installer") and (i or len(words) == 1 or x == "install") or x in ("config", "mcp", "plugin", "plugins", "auth") and verb not in ("", "list", "ls", "get", "status", "validate", "help") and not (verb == "marketplace" and words[i + 2:i + 3] == ["list"]):
+                if not wants_help(args): raise Ask(f"claude {x} {verb}".strip() + " changes Claude's settings")
+
     def run_shell(self, name, args, piped, bodies, text):
         for i, x in enumerate(args):
             if name in SHELLS and re.fullmatch(r"-[a-z]*c", x):
@@ -479,31 +568,48 @@ class Guard:
         else:
             for body in bodies: self.shell(body)
 
+    @staticmethod
+    def own_script(path): return os.path.dirname(os.path.realpath(path)) == os.path.dirname(os.path.realpath(__file__))
+
     def file(self, path, scan):
         """Look inside a script before it runs. scan=None means a shell script, judged command by command."""
         path = os.path.join(self.cwd or "/", os.path.expanduser(path))
-        if os.path.dirname(os.path.realpath(path)) == os.path.dirname(os.path.realpath(__file__)): return  # Rani's own scripts reach nobody else
+        if self.own_script(path): return  # Rani's own scripts reach nobody else
         try:
             with open(path, "rb") as f: data = f.read(200_000)
         except OSError: return
         if b"\0" in data[:2000]: return
         text = data.decode("utf-8", "replace")
         if scan: scan(text)
-        elif re.match(r"#!.*\b(?:python|node|ruby|perl|php|deno|bun)", text): self.code(text)
+        elif re.match(r"#!.*\b(?:python|node|ruby|perl|php|deno|bun)", text): self.stored(text)
         elif risky(re.sub(r"(?m)^\s*#.*$", "", text)): raise Ask(f"the script {os.path.basename(path)} contains an outbound action")
+        elif os.path.realpath(path) not in self.looked:
+            self.looked.add(os.path.realpath(path))
+            before = self.whole, self.simple, self.script, self.vars, self.stack
+            self.simple, self.script, self.vars = False, True, dict(self.vars)
+            try: self.shell(text)
+            except Ask as e: raise Ask(f"the script {os.path.basename(path)}: {e}")
+            finally: self.whole, self.simple, self.script, self.vars, self.stack = before
 
     def git(self, args, env):
+        where, trees = "", [v for v in (env.get("GIT_WORK_TREE"), self.vars.get("GIT_WORK_TREE"), os.environ.get("GIT_WORK_TREE")) if v]
         folder, odd = self.cwd, [k for k in env if k.startswith("GIT_") and k not in ("GIT_PAGER", "GIT_EDITOR", "GIT_TERMINAL_PROMPT", "GIT_OPTIONAL_LOCKS")]
         while args and args[0].startswith("-"):
             x = args[0]
+            if x == "-C" and args[1:]: where = args[1] if re.match(r"[~/$]", args[1]) else os.path.join(where, args[1])
+            if x == "--work-tree": trees += args[1:2]
+            elif x.startswith("--work-tree="): trees.append(x[12:])
             if x == "-C" and args[1:]: folder = os.path.realpath(os.path.join(folder, os.path.expanduser(args[1]))) if folder and "$" not in args[1] else None; args = args[2:]; continue
             if x == "-c" or x.startswith(("--git-dir", "--work-tree", "--namespace", "--exec-path=", "--config-env")): odd.append(args[1] if x == "-c" and args[1:] else x)
             args = args[2 if x in ("-c", "--git-dir", "--work-tree", "--namespace", "--config-env") else 1:]
         if not args: return
         sub, rest = args[0], args[1:]
         if "$" in sub: raise Ask("the git command is only known when it runs")
-        if sub in places.GIT_WRITES and folder: self.writes([folder])
-        elif sub in ("clone", "worktree"): self.writes(options(rest)[1:])
+        in_repo = lambda x: x if re.match(r"[~/$]", x) else os.path.join(where, x) if where else x
+        if sub in places.GIT_WRITES and rest[:1] not in (["list"], ["show"]): self.writes([where or ".", *map(in_repo, trees)])
+        if sub in ("clone", "worktree", "bundle", "init"): self.writes(map(in_repo, options(rest)[sub != "init":]))
+        if sub != "config": self.writes(map(in_repo, places.after(rest, "--output", "--output-directory", "--separate-git-dir") + (places.after(rest, "-o") if sub in ("archive", "format-patch") else [])))
+        elif not {"--get", "--get-all", "--get-regexp", "--list", "-l", "get", "list"} & set(rest): self.writes(map(in_repo, places.after(rest, "--file", "-f")))
         if any(x.lower().startswith("alias.") for x in odd): raise Ask("git uses a one-off alias")
         if sub == "push": self.push(folder, rest, odd)
         elif sub == "send-email" or (sub, rest[:1]) in (("subtree", ["push"]), ("lfs", ["push"]), ("svn", ["dcommit"]), ("p4", ["submit"])): raise Ask("sends commits to a server")
@@ -524,11 +630,11 @@ class Guard:
         while rest:
             x = rest.pop(0)
             if x == "--": break
-            if x in ("-o", "--push-option", "--repo", "--receive-pack", "--exec"): rest = rest[1:]
+            if x in ("-o", "--push-option", "--repo"): rest = rest[1:]
             elif x in ("-h", "--help"): return True
-            elif x in ("-n", "--dry-run"): dry = True
-            elif x.startswith("--no-d"): dry = False
-        return dry and not any(x.startswith(("--rec", "--e")) or "::" in x for x in args)  # those run a program even then
+            elif x in ("-n", "--dry-run", "--no-dry-run"): dry = x != "--no-dry-run"
+            elif x.startswith("-") and x.partition("=")[0] not in PUSH_PLAIN: return False  # also a shortened option, or one that runs a program
+        return dry and not any("::" in x for x in args)
 
     def push(self, folder, args, odd):
         """Only a plain push of the worker's own branch, from its own worktree, to origin."""
@@ -567,13 +673,13 @@ class Guard:
 
     def forge(self, name, args):
         words = options(args, {"-R", "--repo", "--hostname"})
-        who = self.account() if name == "gh" and words and words[0] not in ("help", "version", "completion", "config", "auth") and not wants_help(args, "--help", "-h", "--version") else None
+        who = self.account() if name == "gh" and words and words[0] not in ("help", "version", "completion", "config", "auth") and not wants_help(args) else None
         try: self.forge_rules(name, args)
         except Ask as e: raise Ask(f"{e}, as {who}" if who else str(e))
 
     def forge_rules(self, name, args):
         words = options(args, {"-R", "--repo", "--hostname", "-g", "--group"})
-        if not words or wants_help(args, "--help", "-h", "--version"): return
+        if not words or wants_help(args): return
         group, verb = words[0], words[1] if words[1:] else ""
         # gh reads the word after an option it doesn't know yet as its value, so the command could be another one.
         before = list(args)
@@ -623,11 +729,13 @@ class Guard:
         elif (method or ("POST" if body else "GET")).upper() != "GET": raise Ask(f"{name} api changes data on the server")
 
     def package(self, name, args):
-        words = options(args, {"--filter", "-F", "--prefix", "-C", "--cwd", "-w", "--workspace", "--tag", "--registry"})
-        if name == "yarn" and words[:1] == ["npm"]: words = words[1:]
+        found = [w[1:] if name == "yarn" and w[0] == "npm" else w for w in commands(args, {"--filter", "-F", "--prefix", "-C", "--cwd", "-w", "--workspace", "--tag", "--registry"}, {"--silent", "-s", "-r", "--recursive", "-g", "--global"})]
+        for words in found:
+            if words and words[0] in ("publish", "unpublish", "deprecate", "dist-tag", "owner", "access", "token", "login", "adduser"): raise Ask(f"{name} {words[0]} changes the package registry")
+        for words in found: self.package_script(name, words, args)
+
+    def package_script(self, name, words, args):
         if not words: return
-        if words[1:] and args[0].startswith("-") and args[0] not in ("--silent", "-s", "--workspace", "-w") and args.index(words[0]) and args[args.index(words[0]) - 1].startswith("-"): self.package(name, words[1:])  # that word may be an option's value
-        if words[0] in ("publish", "unpublish", "deprecate", "dist-tag", "owner", "access", "token", "login", "adduser"): raise Ask(f"{name} {words[0]} changes the package registry")
         if words[0] in ("exec", "dlx", "x"): return self.command(words[1:])
         script = words[1] if words[0] in ("run", "run-script") and words[1:] else words[0]
         if SCRIPT.search(script) and "--dry-run" not in args: raise Ask(f"runs the script {script}")
@@ -638,12 +746,12 @@ class Guard:
             if body and risky(body): raise Ask(f"the script {script} contains an outbound action")
 
     def mattermost(self, args):
-        words = options(args, {"-u", "--url", "-t", "--token", "-p", "--provider", "--team-id", "--channels-config", "--env", "--profile"})
-        if words[1:] and args.index(words[0]) and args[args.index(words[0]) - 1] not in ("--json",) and args[args.index(words[0]) - 1].startswith("-"): self.mattermost(words[1:])  # that word may be an option's value
-        if words and words[0] in ("send", "reply", "edit", "react", "action", "enable", "tui", "ui", "server") or words[:1] == ["cron"] and words[1:2] != ["list"]:
-            if not wants_help(args): raise Ask(f"mattermost {words[0]} can send a message")
+        for words in commands(args, {"-u", "--url", "-t", "--token", "-p", "--provider", "--team-id", "--channels-config", "--env", "--profile"}, {"--json"}):
+            if words[0] in ("send", "reply", "edit", "react", "action", "enable", "tui", "ui", "server") or words[0] == "cron" and words[1:2] != ["list"]:
+                if not wants_help(args): raise Ask(f"mattermost {words[0]} can send a message")
 
     def web(self, name, args):
+        if name == "curl": args = [full_curl(x) for x in args]
         urls = [x for x in options(args, {"-H", "--header", "-o", "--output", "-w", "--write-out", "-A", "-u", "--user", "-m", "--max-time", "-b", "-c", "-e", "-x", "--connect-timeout", "--retry", "-X", "--request", "-d", "--data", "--data-raw", "--data-binary", "--data-urlencode", "--json", "-F", "--form", "--form-string", "-T", "--upload-file", "--cacert", "--proxy", "--preproxy", "--resolve", "--connect-to", "--socks4", "--socks4a", "--socks5", "--socks5-hostname", "-O" if name == "wget" else "--"})]
         urls += [x[6:] for x in args if x.startswith("--url=")]
         method, sends, body = "", False, False
@@ -656,16 +764,14 @@ class Guard:
         if name == "curl":
             given, _, _ = parse(args, CURL_SHORT, ())
             if any(k == "-K" for k, _ in given): raise Ask("curl reads its options from a file")
-            # curl takes the start of a long option for the whole one.
-            long = [x.split("=")[0] for x in args if re.match(r"--\w{2}", x)]
-            body = any(k in ("-d", "-F", "-T") for k, _ in given) or any(o.startswith(x) or x.startswith("--data") for x in long for o in ("--data", "--json", "--form", "--upload-file"))
-            if ("-G", None) in given or "--get" in args:
-                files = [v for k, v in given if k == "-d"] + [v for o in ("--data", "--data-binary", "--data-ascii", "--data-urlencode", "--json") for v in places.after(args, o)]
-                body = any(re.match(r"[\w.\[\]-]*@", v or "") for v in files)
+            text = [v for k, v in given if k == "-d"] + [v for o in ("--data", "--data-binary", "--data-ascii", "--data-raw", "--data-urlencode", "--json") for v in places.after(args, o)]
+            files = any(k in ("-F", "-T") for k, _ in given) or any(x.startswith(("--form", "--upload-file")) and x != "--form-escape" for x in args)
+            # With -G the data becomes part of the address, which is only a search, unless it comes from a file.
+            body = files or any(re.match(r"[^=@]*@", v or "") for v in text) if ("-G", None) in given or "--get" in args else files or bool(text)
         elif name == "wget": body = any(re.match(r"--(?:post-|body-)", x) for x in args)
         if name in ("http", "https", "xh"):
             if urls and re.fullmatch(r"[A-Za-z]+", urls[0]) and urls[1:]: method, urls = urls[0], urls[1:]
-            sends = any(re.search(r"^[\w-]+:?=", x) for x in urls[1:]); body = any(re.search(r"^[\w-]+(?::=|=(?!=)|@)", x) for x in urls[1:]); urls = urls[:1]
+            sends = any(re.search(r"^[\w-]+:?=", x) for x in urls[1:]); body = any(not re.match(r"[^=:@]+(?::(?!=)|==)", x) for x in urls[1:]); urls = urls[:1]
         if method.upper() in ("GET", "HEAD", "OPTIONS"): sends = False
         elif method: sends = True
         elif "-G" in args or "--get" in args: sends = False
@@ -689,6 +795,13 @@ def mcp(tool, local=()):
     if not words or words[0] not in MCP_READ: raise Ask(f"the tool {action} on {server} can change data elsewhere")
 
 
+def mcp_files(tool, given):
+    """Paths given to an MCP tool that doesn't only read."""
+    words = [w.lower() for w in re.findall(r"[a-z]+|[A-Z][a-z]*", tool[5:].partition("__")[2])]
+    if words and words[0] in MCP_READ: return []
+    return [x for k, v in given.items() if re.search(r"(?i)path|file|dir|folder|dest|target", k) for x in (v if isinstance(v, list) else [v]) if isinstance(x, str) and x and "\n" not in x]
+
+
 def worker_of(session, item=None):
     """The worker this session is, from the tracker."""
     import core
@@ -706,16 +819,15 @@ def judge(d, item=None):
         if tool.startswith("mcp__"):
             import core
             mcp(tool, core.CFG.get("local_mcp", []))
-        elif tool in FILE_TOOLS:
-            cwd = d.get("cwd") or os.getcwd()
-            for x in [given.get(k) for k in ("file_path", "notebook_path", "path")] + [f for v in given.values() if isinstance(v, str) and "*** " in v for f in places.patch_files(v)]:
+        cwd = d.get("cwd") or os.getcwd()
+        if tool in FILE_TOOLS or tool.startswith("mcp__"):
+            for x in mcp_files(tool, given) if tool.startswith("mcp__") else [given.get(k) for k in ("file_path", "notebook_path", "path")] + [f for v in given.values() if isinstance(v, str) and "*** " in v for f in places.patch_files(v)]:
                 why = x and places.protected(os.path.join(cwd, os.path.expanduser(x)))
                 if why:  # only now look up whose worktree this is
                     w = worker_of(d.get("session_id"), item)
                     why = places.protected(os.path.join(cwd, os.path.expanduser(x)), w and w["worktree"])
                 if why: raise Ask(f"changes {why} ({os.path.basename(x)})")
-        elif tool in ("Bash", "Monitor", "PowerShell", "Execute") and given.get("command"):
-            cwd = d.get("cwd") or os.getcwd()
+        if (tool in ("Bash", "Monitor", "PowerShell", "Execute") or tool.startswith("mcp__")) and isinstance(given.get("command"), str) and given["command"]:
             Guard(cwd, worker_of(d.get("session_id"), item), strict=bool(item)).shell(given["command"])
     except Ask as e: return str(e)
     finally: signal.alarm(0)
