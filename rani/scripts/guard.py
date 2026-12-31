@@ -52,7 +52,15 @@ def skip(option, valued):
 # Settings that send gh, git or glab to another account or place. Looked for in the whole command with its quotes taken out,
 # so it makes no difference how they are set (prefix, export, unset, env -u), in which order, or how deep.
 GH_VAR = re.compile(r"(?:GH|GITHUB)_[A-Z_]*(?:TOKEN|CONFIG_DIR|HOST)")
-PUSH_VAR = re.compile(r"(?i)(?:GH|GITHUB|GITLAB|GLAB)_[A-Z]\w*|GIT_(?!(?:PAGER|EDITOR|TERMINAL_PROMPT|OPTIONAL_LOCKS)\b)[A-Z]\w*|\b(?:HOME|XDG_CONFIG_HOME)=|\b(?:unset|-u)\s*(?:HOME|XDG_CONFIG_HOME)\b")
+PUSH_VAR = re.compile(r"(?i)(?:GH|GITHUB|GITLAB|GLAB)_[A-Z]\w*|GIT_(?!(?:PAGER|EDITOR|TERMINAL_PROMPT|OPTIONAL_LOCKS)\b)[A-Z]\w*|\b(?:HOME|XDG_CONFIG_HOME)=|\b(?:unset|-u)\s*(?:HOME|XDG_CONFIG_HOME)\b"
+                      r"|(?<![\w$])(?<!\$\{)(?-i:HOME|XDG_CONFIG_HOME)\b|-[A-Za-z0]*u(?:HOME|XDG_CONFIG_HOME)\b")  # any mention of HOME that isn't just reading $HOME
+UPLOAD_VAR = re.compile(r"(?i)\b(?:GITLAB|GLAB|GIT)_\w+\+?=")  # an image upload allows none of these, not even the harmless ones
+
+
+def joined(text): return text.replace("\\\n", "")
+
+
+def risky(text): return DANGER.search(text) or DANGER.search(joined(text))
 
 
 def env_words(rest):
@@ -101,6 +109,57 @@ def git_out(folder, *args):
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
+def as_shell(text):
+    """The command as the shell reads it: lines ending in a backslash joined (not in single quotes, comments or a quoted heredoc), comments and
+    heredoc bodies taken out, and other line ends as `;`. Returns (text, bodies, whether every quote and bracket is closed)."""
+    out, bodies, waiting, open_, i = [], [], [], [], 0
+    while i < len(text):
+        c, top, start = text[i], open_[-1] if open_ else "", i
+        if c == "\\":
+            if text[i + 1:i + 2] != "\n": out.append(text[i:i + 2])
+            i += 2; continue
+        i += 1
+        if c == "`":
+            if "`" in open_: del open_[open_.index("`"):]
+            else: open_.append("`")
+        elif text.startswith("$((", start): open_.append("(("); i += 2
+        elif text.startswith("$(", start): open_.append("("); i += 1
+        elif c == '"': open_.pop() if top == '"' else open_.append('"')
+        elif top == '"': pass
+        elif c == "'":
+            m = re.compile(r"(?:[^'\\]|\\.)*'" if out and out[-1] == "$" else r"[^']*'", re.S).match(text, i)
+            if not m: open_.append("'")
+            i = m.end() if m else len(text)
+        elif text.startswith("((", start): open_.append("(("); i += 1
+        elif c == "(": open_.append("(")
+        elif top == "((" and text.startswith("))", start): open_.pop(); i += 1
+        elif c == ")" and top == "(": open_.pop()
+        elif c == "#" and (not out or out[-1][-1] in " \t;|&()`"):
+            while i < len(text) and text[i] != "\n" and not (text[i] == "`" and "`" in open_): i += 1
+            continue
+        elif text.startswith("<<<", start): i += 2
+        elif text.startswith("<<", start) and "((" not in open_:
+            m = re.compile(r"<<(-?)[ \t]*((?:'[^']*'|\"[^\"]*\"|\\.|[^\s;|&<>()'\"\\])+)", re.S).match(text, start)
+            if m: waiting.append((m[1], re.sub(r"""["'\\]""", "", joined(m[2])), re.search(r"""["'\\]""", joined(m[2])))); i = m.end()
+        elif c == "\n":
+            out.append(" ; ")
+            for dash, end, quoted in waiting:
+                body = []
+                while i < len(text):
+                    line = ""
+                    while True:  # one line, with the ones a backslash joins to it
+                        stop = text.find("\n", i); stop = len(text) if stop < 0 else stop
+                        line += text[i:stop]; i = stop + 1
+                        if quoted or i >= len(text) or not re.search(r"(?<!\\)(?:\\\\)*\\$", line): break
+                        line = line[:-1]
+                    if (line.lstrip("\t") if dash else line) == end: break
+                    body.append(line)
+                bodies.append("\n".join(body))
+            waiting = []; continue
+        out.append(text[start:i])
+    return "".join(out), bodies, not open_
+
+
 def heredocs(text):
     """Take heredoc bodies out of the command line. Returns (text, bodies)."""
     out, bodies, lines, i = [], [], text.split("\n"), 0
@@ -137,7 +196,7 @@ def nested(text):
 
 def split(text):
     """Simple commands as (words, piped_into)."""
-    lex = shlex.shlex(text.replace("\\\n", " ").replace("\n", " ; "), posix=True, punctuation_chars=";|&()<>")
+    lex = shlex.shlex(text, posix=True, punctuation_chars=";|&()<>")
     lex.whitespace_split, lex.commenters = True, ""
     out, cur, piped, skip = [], [], False, False
     for w in lex:
@@ -164,35 +223,47 @@ def options(args, valued=()):
 
 
 class Guard:
-    def __init__(self, cwd, worker=None, strict=False): self.cwd, self.worker, self.strict, self.depth, self.whole, self.bare, self.known = cwd, worker, strict, 0, "", False, None
+    def __init__(self, cwd, worker=None, strict=False): self.cwd, self.worker, self.strict, self.depth, self.whole, self.bare, self.known, self.simple = cwd, worker, strict, 0, "", False, None, False
 
-    def plain(self): return re.sub(r"""["'\\]|\\\n""", "", self.whole)
+    def seen(self): return self.whole + "\n" + joined(self.whole)
+
+    def plain(self): return re.sub(r"""["'\\]""", "", self.seen())
 
     def unsure(self, why):
         """Claude's own permission check still judges what passes here; agents without one stay strict."""
-        if self.strict or OUTWARD.search(self.whole): raise Ask(why)
+        if self.strict or OUTWARD.search(self.seen()): raise Ask(why)
 
     def shell(self, text, cwd=None):
+        if not self.depth:  # Read it twice: line by line, and as the shell does. What either reading holds is held.
+            start = self.cwd
+            for self.simple in (True, False): self.cwd = start; self.read(text, cwd)
+        else: self.read(text, cwd)
+
+    def read(self, text, cwd):
         self.depth += 1
-        if self.depth == 1: self.whole = text
+        if text not in self.whole: self.whole += "\n" + text  # an alias or a script adds its own text
         if self.depth > 8: raise Ask("the command is nested too deeply")
         before, self.cwd = self.cwd, cwd or self.cwd
-        text, bodies = heredocs(text)
-        parts, plain = nested(text)
+        if self.simple: line, bodies = heredocs(text)
+        else:
+            line, bodies, closed = as_shell(text)
+            if not closed: self.unsure("the quoting in this command can't be read")
+        lines = (lambda x: x.replace("\\\n", " ").replace("\n", " ; ")) if self.simple else lambda x: x
+        parts, plain = nested(line)
         for part in parts: self.shell(part)
         # A heredoc is only text, unless a shell or an interpreter reads it.
         for body in bodies:
             for part in nested(body)[0]: self.shell(part)
-        try: commands = split(plain)
+        try: commands = split(lines(plain))
         except ValueError:  # an apostrophe in a comment is the usual cause
-            try: commands = split(re.sub(r"(?m)(^|\s)#.*$", "", plain))
+            try: commands = split(lines(re.sub(r"(?m)(^|\s)#.*$", "", plain)) if self.simple else plain)
             except ValueError: self.unsure("the quoting in this command can't be read"); commands = []
         for words, piped in commands: self.command(words, piped, bodies, text)
         if self.depth > 1: self.cwd = before
         self.depth -= 1
 
     def code(self, text):
-        if DANGER.search(re.sub(r"""["',\[\]()]+""", " ", text)): raise Ask("this code runs an outbound action")
+        if risky(re.sub(r"""["',\[\]()]+""", " ", text)): raise Ask("this code runs an outbound action")
 
     def command(self, words, piped=False, bodies=(), text=""):
         env = {}
@@ -277,7 +348,7 @@ class Guard:
         if files:
             if SCRIPT.search(os.path.splitext(os.path.basename(files[0]))[0]): raise Ask(f"runs the script {os.path.basename(files[0])}")
             self.file(files[0], None)
-        elif "<<<" in text or piped and DANGER.search(text): raise Ask("the command is piped into a shell")
+        elif "<<<" in text or piped and risky(text): raise Ask("the command is piped into a shell")
         else:
             for body in bodies: self.shell(body)
 
@@ -292,7 +363,7 @@ class Guard:
         text = data.decode("utf-8", "replace")
         if scan: scan(text)
         elif re.match(r"#!.*\b(?:python|node|ruby|perl|php|deno|bun)", text): self.code(text)
-        elif DANGER.search(re.sub(r"(?m)^\s*#.*$", "", text)): raise Ask(f"the script {os.path.basename(path)} contains an outbound action")
+        elif risky(re.sub(r"(?m)^\s*#.*$", "", text)): raise Ask(f"the script {os.path.basename(path)} contains an outbound action")
 
     def git(self, args, env):
         folder, odd = self.cwd, [k for k in env if k.startswith("GIT_") and k not in ("GIT_PAGER", "GIT_EDITOR", "GIT_TERMINAL_PROMPT", "GIT_OPTIONAL_LOCKS")]
@@ -375,7 +446,7 @@ class Guard:
         """One picture from the worker's own worktree, uploaded to its own GitLab project. It shows up nowhere until an MR or comment links it."""
         w, form = self.worker, [x for x in args if x.startswith("file=@")]
         rest = [x for x in args if x not in form]
-        if name != "glab" or not w or self.bare or not self.cwd or len(form) != 1 or PUSH_VAR.search(self.plain()): return False
+        if name != "glab" or not w or self.bare or not self.cwd or len(form) != 1 or PUSH_VAR.search(self.plain()) or UPLOAD_VAR.search(self.seen()) or UPLOAD_VAR.search(self.plain()): return False
         if sorted(rest) not in (sorted(["api", flag, "POST", f"projects/{id}/uploads", "--form"]) for flag in ("--method", "-X") for id in (":fullpath", ":id")): return False
         if rest[rest.index("POST") - 1] not in ("--method", "-X") or args[args.index(form[0]) - 1] != "--form": return False
         tree, path = os.path.realpath(w["worktree"]), form[0][6:]
@@ -411,7 +482,7 @@ class Guard:
             try:
                 with open(os.path.join(folder, "package.json"), encoding="utf-8") as f: body = json.load(f).get("scripts", {}).get(script, "")
             except (OSError, ValueError, AttributeError): break
-            if body and DANGER.search(body): raise Ask(f"the script {script} contains an outbound action")
+            if body and risky(body): raise Ask(f"the script {script} contains an outbound action")
 
     def mattermost(self, args):
         words = options(args, {"-u", "--url", "-t", "--token", "-p", "--provider", "--team-id", "--channels-config", "--env", "--profile"})

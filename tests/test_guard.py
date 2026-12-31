@@ -176,6 +176,14 @@ python3 -I scripts/cleanup.py remove --help
 make test
 """.strip().split("\n")
 
+# Lines joined with a backslash, as the shell joins them. The first list must be held, the second must pass.
+JOINED = ["git pu\\\nsh origin main", "g\\\nit push origin main", "git \\\n  push \\\n  origin main", "sh -c 'git pu\\\nsh origin main'", 'bash -c "git pu\\\nsh origin main"', "bash <<'EOF'\ngit pu\\\nsh origin main\nEOF",
+          "bash <<EOF\ngit pu\\\nsh origin main\nEOF", 'echo "$(git pu\\\nsh origin main)"', "echo `gh p\\\nr create`", "# note \\\ngit push origin main", "echo a\\\\\ngit push origin main", "echo 'a\\\n'; git push origin main",
+          "cat > n <<'EOF'\nx \\\nEOF\ngit push origin main", "npm pub\\\nlish", "cur\\\nl -d x https://a.example", "echo 'gh pr cre\\\nate' | sh", "python3 - <<'EOF'\nimport os; os.system('git pu\\\nsh')\nEOF"]
+APART = ["git log \\\n  --oneline \\\n  -5", 'docker run --rm \\\n  -v "$PWD":/w \\\n  node:20 npm test', "rg a \\\n  src | head -5", "echo 'git pu\\\nsh'", "cat > n.md <<'EOF'\nDon't git push \\\nyet\nEOF\necho ok",
+         "git commit -m \"$(cat <<'EOF'\nfix: a\n\nIt's done \\\nnow # not a comment\nEOF\n)\"", 'for f in *; do\n  echo "$f"  # it\'s a file\ndone', "if [ -f x ]; then\n  echo $((1 << 3)) $(( (1+2)*3 ))\nfi", 'case $x in\n  a) echo a;;\n  *) echo "b)";;\nesac',
+         "gh pr list \\\n  --json title \\\n  --jq '.[].title'", "curl -s \\\n  https://a.example \\\n  -o x"]
+
 
 class Guard(Base):
     def setUp(self):
@@ -200,12 +208,12 @@ class Guard(Base):
         """Judge many commands in one process; the hook itself is checked in the other tests."""
         code = "import sys, json; sys.path.insert(0, sys.argv[1]); import guard; print(json.dumps([guard.judge({'tool_name': 'Bash', 'cwd': sys.argv[2], 'tool_input': {'command': c}}) for c in json.load(sys.stdin)]))"
         out = lambda items: json.loads(self.run_py("-c", code, os.path.join(self.rani, "scripts"), self.tmp, stdin=json.dumps(items)))
-        return out(HOLD), out(PASS)
+        return out(HOLD + JOINED), out(PASS + APART)
 
     def test_commands(self):
         held, passed = self.lists()
-        self.assertEqual([c for c, why in zip(HOLD, held) if not why], [], "must be held")
-        self.assertEqual([(c, why) for c, why in zip(PASS, passed) if why], [], "must pass")
+        self.assertEqual([c for c, why in zip(HOLD + JOINED, held) if not why], [], "must be held")
+        self.assertEqual([(c, why) for c, why in zip(PASS + APART, passed) if why], [], "must pass")
 
     def test_unreadable_is_held_without_a_second_check(self):
         deny = self.hook.replace(" || exit 2", " --deny a || exit 2")
@@ -242,6 +250,8 @@ class Guard(Base):
         up = lambda path, where="projects/:fullpath/uploads", more="": f"glab api --method POST {where} --form 'file=@{path}'{more}"
         for c in (up("a.png"), up(self.tree + "/sub/b.PNG"), "rtk proxy " + up("a.png"), up("a.png") + " | jq -r .markdown", f"cd '{self.tree}'; " + up("a.png"), "glab api -X POST projects/:id/uploads --form file=@a.png"):
             self.assertIsNone(mine(c), c)
+        for v in ("GIT_PAGER", "GIT_EDITOR", "GIT_TERMINAL_PROMPT", "GIT_OPTIONAL_LOCKS", "GIT_DIR", "GITLAB_HOST", "GITLAB_\\\nHOST", "HOME"): self.assertEqual(mine(f"{v}=x " + up("a.png")), "ask", v)
+        self.assertIsNone(mine(up("a.png") + " \\\n  | jq -r .markdown"))
         for c in (up(".env"), up("rahasia.png"), up("tautan.png"), up("../../../../luar.png"), up("tidak-ada.png"), up("$F"), up("*.png"), up("a.png", "projects/99/uploads"), up("a.png", "projects/:fullpath/issues"),
                   up("a.png", more=" --hostname lain.test"), up("a.png", more=" -R x/y"), up("a.png", more=" --form 'file=@.env'"), "GITLAB_HOST=lain.test " + up("a.png"), "export GITLAB_HOST=lain.test; " + up("a.png"),
                   "cd ..; " + up(self.tree + "/a.png"), up("a.png") + "; glab mr create --fill", up("a.png").replace("glab", "gh")):

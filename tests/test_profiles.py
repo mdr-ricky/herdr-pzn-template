@@ -194,7 +194,11 @@ class Two(Profiles):
         self.assertIsNone(push(self.work, w["session"])); self.assertIn("pushes to a git server", push(self.rani, w["session"])); self.assertIn("pushes to a git server", push(self.work, "unknown"))
         other = self.repo("other"); own = "git push -u origin feature/x"; ask = lambda c, cwd: self.guard(self.work, c, w["session"], cwd)
         for c in (f"env -C {other} {own}", f"env -C{other} {own}", f"env --chdir={other} {own}", f"env -C .. {own}", f"env -i {own}", f"sudo -D {other} {own}", f"env -C '$X' {own}"): self.assertIsNotNone(ask(c, w["worktree"]), c)
-        for c in (f"export GIT_SSH_COMMAND=x; {own}", f"GIT_DIR=/x; export GIT_DIR; {own}", f"export GI''T_DIR=/x && {own}", f"env -uGIT_SSH_COMMAND {own}", f"GIT_CONFIG_COUNT=1 sh -c '{own}'", f"HOME=/x {own}", f"unset HOME; {own}", f"declare -x GITLAB_HOST=x; {own}"): self.assertIsNotNone(ask(c, w["worktree"]), c)
+        alias = lambda n, v: subprocess.run(["git", "-C", w["worktree"], "config", "alias." + n, v], check=True, env=self.env)
+        for n, v in (("p1", "!GIT_SSH_COMMAND=x " + own), ("p2", "!HOME=/x " + own), ("p3", "!unset HOME; " + own), ("ok", "!" + own), ("g1", "!GH_CONFIG_DIR=/x gh pr view 3"), ("g2", "!env -u GH_CONFIG_DIR gh pr view 3")): alias(n, v)
+        for c in ("git g1", "git g2", "GH_CONFIG_\\\nDIR=/x gh pr view 3", "GH_CONFIG_\\\nDIR=/x gh pr create"): self.assertIn("chooses its own", ask(c, w["worktree"]) or "", c)
+        for c in ("git ok", own + " \\\n  --quiet", f'echo "${{HOME}}/x" && {own}'): self.assertIsNone(ask(c, w["worktree"]), c)
+        for c in (f"export GIT_SSH_COMMAND=x; {own}", f"GIT_DIR=/x; export GIT_DIR; {own}", f"export GI''T_DIR=/x && {own}", f"env -uGIT_SSH_COMMAND {own}", f"GIT_CONFIG_COUNT=1 sh -c '{own}'", f"HOME=/x {own}", f"unset HOME; {own}", f"declare -x GITLAB_HOST=x; {own}", f"env -u HOME {own}", f"env -uHOME {own}", f"env --unset=HOME {own}", f"unset -v HOME; {own}", f"HOME+=/x {own}", f"GIT_SSH_\\\nCOMMAND=x {own}", "git p1", "git p2", "git p3"): self.assertIsNotNone(ask(c, w["worktree"]), c)
         for c in (own, f"cd {w['worktree']} && {own}", f"GIT_TERMINAL_PROMPT=0 {own}", f"git commit --allow-empty -m 'home page' && {own}"): self.assertIsNone(ask(c, w["worktree"]), c)
         os.makedirs(self.tmp + "/far/deep"); os.symlink(self.tmp + "/far/deep", w["worktree"] + "/link")  # link/.. is /far for env and git, not the worktree
         for c in (f"env -C link/.. {own}", f"git -C link/.. push -u origin feature/x"): self.assertIsNotNone(ask(c, w["worktree"]), c)
