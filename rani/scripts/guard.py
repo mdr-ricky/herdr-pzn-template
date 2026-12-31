@@ -101,6 +101,15 @@ AGENTS = {"claude", "droid", "agy", "codex", "gemini", "opencode", "aider", "cur
 AGENT_ADMIN = {"mcp", "config", "plugin", "plugins", "auth", "login", "logout", "install", "update", "upgrade", "doctor", "models", "setup-token", "migrate-installer", "help", "status"}  # claude's own ones are judged in Guard.claude
 
 
+PACKAGES = {"claude-code": "claude", "gemini-cli": "gemini", "opencode-ai": "opencode", "qwen-code": "qwen"}  # what npx and the like call them
+
+
+def starts_agent(name, args):
+    """Whether this starts another agent, not just its help, version or settings."""
+    if name not in AGENTS or wants_help(args) or args == ["--version"] or name != "aider" and (args in (["-v"], ["-V"]) or set(args[:1]) & AGENT_ADMIN): return False
+    return name != "goose" or args[:1] in (["run"], ["session"])  # goose is also a tool for databases
+
+
 COPIES = {*AS_USER, "core.py", "name.py", "worker.py"}  # Rani's scripts that send messages
 
 
@@ -148,6 +157,19 @@ def git_out(folder, *args): return git_try(folder, *args) or ""
 
 WORKFLOWS = ":(top,icase).github/workflows"
 FLOW_PATH = re.compile(r"/\.github(?:/workflows(?:/.*)?)?$", re.S)
+FETCH_VALUED = {"--depth", "--deepen", "--shallow-since", "--shallow-exclude", "--refmap", "-o", "--server-option", "-j", "--jobs", "--upload-pack", "--negotiation-tip", "--filter", "-X", "--strategy-option", "-s", "--strategy"}
+# Words after these are no commits.
+MOVE_VALUED = {"-m", "--message", "-X", "--strategy-option", "-s", "--strategy", "-F", "--file", "-x", "--exec", "-b", "-B", "-c", "-C", "--orphan", "--into-name", "--cleanup"}
+
+
+def own_branch(refspec):
+    """Whether a fetch writes a branch of the server under its own name, or doesn't write to refs/remotes/origin at all. A pull request's ref is not a branch: anyone can fill it."""
+    source, _, to = re.sub(r"^(?:--refmap=)?\+?", "", refspec).partition(":")
+    to = re.sub(r"^(?:refs/)?remotes/", "", to); source = source.removeprefix("refs/heads/")
+    if not re.match(r"origin(?:/|$)|[^/]*\*", to): return True
+    return to == "origin/" + source and not re.match(r"(?:refs|heads|remotes|tags|pull|merge-requests|changes)/", source)
+
+
 UNPACKS = {"tar", "bsdtar", "unzip", "patch", "rsync", "ditto"}  # these can put many files in a folder
 STAGES = {"add", "stage", "commit", "rm", "mv"}
 MOVES = {"merge", "rebase", "reset", "checkout", "switch", "branch", "pull"}  # these can bring in commits that already exist
@@ -532,10 +554,14 @@ class Guard:
 
     def inline(self, text):
         """Code written in the command itself."""
-        self.code(text); self.as_user(text)
+        self.code(text); self.as_user(text); self.code_flows(text)
         if launch.requests(text, LOCAL, False): raise Ask("this code sends data to a server")
         why = next((w for d in self.at for w in [places.code_changes(text, d, self.own_tree())] if w), None)
         if why: raise Ask(f"this code changes {why}")
+
+    def code_flows(self, text):
+        """Code that changes files and names the workflows, or runs in their folder."""
+        if places.CHANGES.search(text) and (re.search(r"(?i)\.github\b|\bworkflows\b", text) or any(d and FLOW_PATH.search(places.fold(d)) for d in self.at)): self.flows = True
 
     @staticmethod
     def as_user(text):
@@ -543,7 +569,7 @@ class Guard:
 
     def stored(self, text):
         """Code in a script file."""
-        self.code(text)
+        self.code(text); self.code_flows(text)
         if launch.requests(text, LOCAL, True): raise Ask("this script sends data to a server")
         why = places.script_changes(text, self.at[0], self.own_tree())
         if why: raise Ask(f"this script changes {why}")
@@ -589,8 +615,9 @@ class Guard:
         if places.installs(words, self.cwd, self.vars): raise Ask("installs or removes Rani's files, the guard included")
         name, args = os.path.basename(words[0]), words[1:]
         if "$" in words[0]: return self.unsure("the program's name is only known when it runs")
-        if name in AGENTS and not wants_help(args) and args[:1] not in (["--version"], ["-v"], ["-V"]) and not set(args[:1]) & AGENT_ADMIN and (name != "goose" or args[:1] in (["run"], ["session"])):
-            raise Ask("starts another agent, outside this session's guard")
+        agent = re.sub(r"(?<=.)@.*", "", name); agent = PACKAGES.get(agent, agent)
+        if agent in AGENTS: name = agent
+        if starts_agent(name, args): raise Ask("starts another agent, outside this session's guard")
         base = re.sub(r"[\d.]+$", "", name)
         files, whole = places.written(name, args, lambda x: any(map(os.path.isdir, self.paths(x))))
         self.writes(files, whole)
@@ -785,9 +812,10 @@ class Guard:
         # The guard tells what a push adds from what origin already has, so only a real fetch from origin may write that down.
         theirs = [x for x in rest if re.search(r"(?:^|:)\+?(?:refs/)?remotes/", x)]
         if sub == "update-ref" and (theirs or "--stdin" in rest) or sub == "symbolic-ref" and theirs and len(options(rest, {"-m"})) > 1: raise Ask("changes by hand what git knows about the server")
-        if sub in ("fetch", "pull") and (any(":" in x for x in theirs) and options(rest)[:1] != ["origin"] or any(re.match(r"(?i)(?:remote|url)\.", x) for x in odd)): raise Ask("changes by hand what git knows about the server")
-        if sub in STAGES | MOVES | REWRITES | {"cherry-pick", "stash", "restore"}: self.did.append((sub, rest))
+        if sub in ("fetch", "pull") and (any(not own_branch(x) or options(rest, FETCH_VALUED)[:1] != ["origin"] for x in theirs if ":" in x) or any(re.match(r"(?i)(?:remote|url)\.", x) for x in odd)): raise Ask("changes by hand what git knows about the server")
+        if sub in STAGES | MOVES | REWRITES | {"cherry-pick", "stash", "restore", "fetch"}: self.did.append((sub, rest))
         if sub in ("checkout", "restore") and self.worker: self.flows |= self.over_flows(map(in_repo, options(rest))) or any(FLOW_PATH.search("/" + places.fold(x)) for x in rest)
+        if sub in ("mv", "rm"): self.writes(map(in_repo, places.written(sub, rest, lambda x: any(map(os.path.isdir, self.paths(in_repo(x)))))[0]))
         if sub == "fast-import": raise Ask("changes by hand what git knows about the server")
         if sub == "push": self.push(folder, rest, odd)
         elif sub == "send-email" or (sub, rest[:1]) in (("subtree", ["push"]), ("lfs", ["push"]), ("svn", ["dcommit"]), ("p4", ["submit"])): raise Ask("sends commits to a server")
@@ -847,12 +875,25 @@ class Guard:
         subs = {x for x, _ in self.did}
         apart = "in the same command as the push, so the guard can't check it for changes to .github/workflows. Pushing separately avoids this question"
         if subs & REWRITES or any(x == "stash" and options(a)[:1] not in ([], ["push"], ["save"], ["list"], ["show"], ["drop"]) for x, a in self.did): raise Ask("changes files or commits through git " + apart)
+        fetches = [options(a, FETCH_VALUED) for x, a in self.did if x == "fetch"]
+        # A fetch in this command can still change what a name stands for. origin's own branches are fine: what they bring is on the server already.
+        moving = any(f[:1] not in ([], ["origin"]) or any(":" in y for y in f[1:]) for f in fetches) or any(x == "fetch" and {"--all", "--multiple"} & set(a) for x, a in self.did)
         for sub, args in self.did:
-            if sub == "pull" and options(args)[:1] not in ([], ["origin"]): raise Ask("pulls from somewhere else than origin " + apart)
+            if sub == "pull":
+                remote, *refs = options(args, FETCH_VALUED) or ["origin"]
+                if remote != "origin" or "--all" in args or any(":" in x or git_try(folder, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/" + x.removeprefix("refs/heads/")) is None for x in refs): raise Ask("pulls something else than a known branch of origin " + apart)
+                continue
             if sub not in MOVES | {"cherry-pick"}: continue
-            for x in options(args, {"-m", "--message", "-X", "--strategy-option", "-s", "--strategy"}):
+            args = args[:args.index("--")] if "--" in args else args
+            for x in options(args, MOVE_VALUED) + [x[7:] for x in args if x.startswith("--onto=")]:
+                x = "@{-1}" if x == "-" else x
                 if re.search(r"[$`]", x): raise Ask(f"runs git {sub} on something only known when it runs, {apart}")
-                if sub == "cherry-pick" and git_try(folder, "rev-parse", "--quiet", "--revs-only", x): changed("--no-walk", x)  # a copy is a new commit, even of one that origin has
+                known = git_try(folder, "rev-parse", "--quiet", "--revs-only", x)
+                if not known:
+                    if sub == "branch" or os.path.lexists(os.path.join(folder, x)): continue  # a new branch, or a file
+                    raise Ask(f"runs git {sub} on something the guard can't find yet ({x}) {apart}")
+                if not re.match(r"[0-9a-f]{7,}$", x) and (moving and not x.startswith("origin/") or fetches and (sub == "cherry-pick" or "FETCH_HEAD" in x)): raise Ask(f"fetches and runs git {sub} {apart}")
+                if sub == "cherry-pick": changed("--no-walk", x)  # a copy is a new commit, even of one that origin has
                 elif git_try(folder, "rev-parse", "--verify", "--quiet", x + "^{commit}"): tips.append(x)
         changed(*tips, "--not", "--remotes=origin")
         if subs & (STAGES | {"merge", "cherry-pick", "rebase", "pull"}):  # the commit may not exist yet

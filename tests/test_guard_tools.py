@@ -17,6 +17,20 @@ hc run "cd /x && codex exec x"
 claude -p x
 codex exec x
 env FOO=1 droid exec x
+npx @anthropic-ai/claude-code@latest -p x
+npx -y @google/gemini-cli -p x
+npx codex@1.2 exec x
+pnpm dlx @openai/codex exec x
+npm exec -- @anthropic-ai/claude-code -p x
+npx @anthropic-ai/claude-code mcp add x
+claude -v -p x
+claude --version -p x
+aider -v
+git fetch origin pull/5/head:refs/remotes/origin/x
+git fetch origin +refs/pull/*/head:refs/remotes/origin/*
+git fetch origin pull/5/head:refs/remotes/origin/pull/5/head
+git fetch origin a:refs/remotes/origin/b
+git fetch origin refs/heads/*:refs/remotes/*
 npx codex x
 sh -c 'agy x'
 git update-ref refs/remotes/origin/a HEAD
@@ -165,6 +179,12 @@ goose status
 git fetch origin
 git fetch origin main:refs/remotes/origin/main
 git fetch upstream
+git fetch --depth 1 origin +refs/heads/main:refs/remotes/origin/main
+git fetch origin +refs/heads/*:refs/remotes/origin/*
+git fetch origin pull/5/head:pr5
+git fetch origin +refs/pull/*/head:refs/remotes/pr/*
+npx @anthropic-ai/claude-code --version
+npx @openai/codex@latest --help
 git symbolic-ref --short refs/remotes/origin/HEAD
 git rev-parse refs/remotes/origin/main
 herdr-app status
