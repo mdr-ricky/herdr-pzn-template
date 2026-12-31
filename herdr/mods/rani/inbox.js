@@ -3,6 +3,7 @@ import { h_flex, v_flex, Input, InputState, TextView } from "gpui-base";
 import { closeOverlay, props, theme } from "herdr";
 import { act, ago, copy, dayKey, openUrl, plural, refreshAdapters, stamp, store, who } from "./data.js";
 import { C, Composer, btn, chip, heading, history, icon, linkRow, mono, rich, slab, stat } from "./ui.js";
+import { linksOnly } from "./text.js";
 import { empty, open, sheet, shut, split } from "./frame.js";
 
 const TYPE = { decision: ["scale", "DECISION", C.lime], todo: ["pin", "TODO", C.pink], review: ["search", "REVIEW", C.cyan], reply: ["message", "REPLY", C.purple] };
@@ -11,7 +12,7 @@ const URGENCY = { today: ["TODAY", C.lime], urgent: ["URGENT", C.red] };
 export class InboxView {
   constructor(p) {
     this.at = p.item ?? null; this.filter = "all";
-    this.composer = new Composer(`Write to ${who()} about this item… (Enter sends, Shift+Enter for a new line)`, text => act("inbox", ["send", this.current()?.id ?? "", text], `Sent to ${who()}`));
+    this.composer = new Composer(`Write to ${who()} about this item… (Enter sends, Shift+Enter for a new line)`, text => act("inbox", ["send", "--", this.current()?.id ?? "", text], `Sent to ${who()}`));
   }
   rows() { const all = store.snap.inbox; return this.filter === "all" ? all : all.filter(i => i.type === this.filter); }
   current() { const r = this.rows(); return r.find(i => i.id === this.at) ?? r[0]; }
@@ -37,7 +38,7 @@ export class InboxView {
       .when(Boolean(it.now), el => el.child(v_flex().w_full().mb(10).p(10).gap(5).border(1.5).border_color(C.cyan).border_l(5).bg(t.raised).child(mono(`CURRENT STATUS · ${ago(it.now_at, true)}`, 9.5).font_bold().text_color(C.cyan)).child(mono(it.now, 12).font_bold())))
       .when(Boolean(it.ask), el => // dark ground: messages can be long
         el.child(v_flex().w_full().min_w(0).p(11).gap(6).border(1.5).border_color(C.grey).bg(t.raised).child(mono("WHAT IS ASKED", 9.5).font_bold().text_color(t.muted))
-          .child(div().w_full().text_size(12.5).line_height("18px").child(TextView.markdown(`ask-${it.id}`, it.ask).raw_html(false).selectable(true)))))
+          .child(div().w_full().text_size(12.5).line_height("18px").child(TextView.markdown(`ask-${it.id}`, linksOnly(it.ask)).raw_html(false).selectable(true)))))
       .child(head("ORIGIN")).child(h_flex().gap(26).children([["FROM", it.from, t.foreground], ["SOURCE", it.source, C.cyan]].map(([a, b, c]) => v_flex().gap(4).child(mono(a, 9.5).text_color(t.muted)).child(mono(b, 12).font_bold().text_color(c)))))
       .when(it.links.length > 0, el => el.child(head(`LINKS (${it.links.length})`)).children(it.links.map((l, i) => linkRow(`l-${i}`, l, () => openUrl(l.url)))))
       .when(Boolean(it.context), el => el.child(head(`CONTEXT FROM ${who().toUpperCase()}`)).child(div().w_full().text_size(12).line_height("18px").child(it.context)))
@@ -46,13 +47,13 @@ export class InboxView {
           if (this.sending) return;
           if (this.armed !== it.id + i) { this.armed = it.id + i; cx.notify(); return; }
           this.sending = true; cx.notify();
-          cx.spawn(async cx => { const ok = await act("inbox", ["send", it.id, o, "--choice"], `Choice sent to ${who()}`); this.sending = false; this.armed = null; cx.notify(); if (ok) shut(); });
+          cx.spawn(async cx => { const ok = await act("inbox", ["send", "--choice", "--", it.id, o], `Choice sent to ${who()}`); this.sending = false; this.armed = null; cx.notify(); if (ok) shut(); });
         }).child(div().size(7).flex_none().bg(this.armed === it.id + i ? C.ink : C.lime)).child(div().flex_1().min_w(0).text_size(12).child(o)).child(rich(this.armed === it.id + i ? (this.sending ? "SENDING…" : "CLICK AGAIN TO SEND") : "CHOOSE {chevron-right}", 9.5).flex_none().font_bold()))))
       .when(Boolean(it.related), el => el.child(head("RELATED")).child(h_flex().child(btn("rel", `TRACKER ${it.related}`, () => open("kanban"), {}))))
       .child(head("HISTORY")).child(history(it.history.map(h => ({ stamp: stamp(h.at), text: h.text })))),
       v_flex().flex_none().px(20).py(11).gap(8).border_t(1.5).border_color(C.white)
         .child(h_flex().w_full().gap(7).items_center().child(mono(`SEND TO ${who().toUpperCase()} · ${it.id.toUpperCase()}`, 10).font_bold().text_color(C.lime)).child(mono(it.sent_at ? `last sent ${stamp(it.sent_at)}` : "never sent", 10).text_color(t.muted)).child(div().flex_1())
-          .child(btn("done", "{check} DONE", (_e, cx) => cx.spawn(() => act("inbox", ["done", it.id])), { color: C.green, small: true })).child(btn("drop", "{x} DROP", (_e, cx) => cx.spawn(() => act("inbox", ["drop", it.id])), { small: true })))
+          .child(btn("done", "{check} DONE", (_e, cx) => cx.spawn(() => act("inbox", ["done", "--", it.id])), { color: C.green, small: true })).child(btn("drop", "{x} DROP", (_e, cx) => cx.spawn(() => act("inbox", ["drop", "--", it.id])), { small: true })))
         .child(this.composer.render("inbox"))];
   }
   render() {
@@ -76,7 +77,7 @@ export class CaptureView {
     const text = this.input.value().trim(); if (!text || this.busy) return;
     this.busy = true; cx.notify();
     const id = props().overlay;
-    cx.spawn(async cx => { const ok = await act("inbox", ["capture", text, ...(this.urgent ? ["--urgent"] : []), ...(this.only ? ["--note-only"] : [])], this.only ? "Noted" : `Noted, ${who()} is completing it`); this.busy = false; if (ok) closeOverlay(id); else cx.notify(); });
+    cx.spawn(async cx => { const ok = await act("inbox", ["capture", ...(this.urgent ? ["--urgent"] : []), ...(this.only ? ["--note-only"] : []), "--", text], this.only ? "Noted" : `Noted, ${who()} is completing it`); this.busy = false; if (ok) closeOverlay(id); else cx.notify(); });
   }
   render() {
     const t = theme();
@@ -98,7 +99,7 @@ export class NameView {
     const text = this.input.value().trim(); if (!text || this.busy) return;
     this.busy = true; cx.notify();
     const id = props().overlay;
-    cx.spawn(async cx => { const ok = await act("name", ["set", text], "Name changed"); this.busy = false; if (ok) closeOverlay(id); else cx.notify(); });
+    cx.spawn(async cx => { const ok = await act("name", ["set", "--", text], "Name changed"); this.busy = false; if (ok) closeOverlay(id); else cx.notify(); });
   }
   render() {
     const t = theme();

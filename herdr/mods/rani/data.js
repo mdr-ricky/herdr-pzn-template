@@ -117,7 +117,7 @@ export function poll(cx) {
 
 // Shows another profile's space, and starts its coordinator if needed. Workers keep running.
 export async function switchProfile(id) {
-  try { await script("profile", ["switch", id], 60000, ROOT); await loadProfiles(); }
+  try { await script("profile", ["switch", "--", id], 60000, ROOT); await loadProfiles(); }
   catch (e) { notify({ title: "Could not switch", body: String(e.message ?? e), level: "error" }); }
 }
 export const switchBy = step => { if (several()) return switchProfile(after(store.list, shownRoot(), step).id); };

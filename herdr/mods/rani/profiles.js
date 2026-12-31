@@ -9,13 +9,13 @@ export const waiting = (snap, blocked = 0) => snap.inbox.length + snap.items.fil
 export const after = (list, root, step = 1) => list[(list.findIndex(p => p.root === root) + step + list.length) % list.length];
 
 // Some people also have the "profiles" mod, which gives every new space to whichever profile is active there.
-// Give our space to its profile of the same name, once per space: if the user moves it later, it stays moved.
+// Give our space to its profile with the same id, once per space: if the user moves it later, it stays moved.
 export function assign(list, spaces, theirs, done = {}) {
   if (list.length < 2 || !Array.isArray(theirs?.profiles)) return null;
   const map = { ...theirs.spaces }, now = { ...done };
   for (const p of list) {
     const space = spaces.find(s => s.name === p.space && !s.machine);
-    const match = theirs.profiles.find(x => x.id === p.id || String(x.name).toLowerCase() === p.name.toLowerCase());
+    const match = theirs.profiles.find(x => x.id === p.id);
     if (!space || !match || now[space.id]) continue;
     map[space.id] = match.id; now[space.id] = match.id;
   }

@@ -23,9 +23,9 @@ const QUICK = [["continue", "{scale} CONTINUE + DECISION", null], ["status", "{h
 export class SessionView {
   constructor(p, cx) {
     this.id = p.item; this.load(cx);
-    this.composer = new Composer(`Write to ${who()} about this session… (Enter sends, Shift+Enter for a new line)`, text => act("tracker", ["send", this.id, text], `Sent to ${who()}`));
+    this.composer = new Composer(`Write to ${who()} about this session… (Enter sends, Shift+Enter for a new line)`, text => act("tracker", ["send", "--", this.id, text], `Sent to ${who()}`));
   }
-  load(cx) { const id = this.id; this.info = null; if (id) cx.spawn(async cx => { try { const v = JSON.parse(await script("tracker", ["session", id])); if (id === this.id) this.info = v; } catch (e) { this.info = { error: String(e.message ?? e), talk: [] }; } cx.notify(); }); }
+  load(cx) { const id = this.id; this.info = null; if (id) cx.spawn(async cx => { try { const v = JSON.parse(await script("tracker", ["session", "--", id])); if (id === this.id) this.info = v; } catch (e) { this.info = { error: String(e.message ?? e), talk: [] }; } cx.notify(); }); }
   render() {
     const t = theme(), it = store.snap.items.find(i => i.id === this.id), w = it?.worker, st = it && live(it), info = this.info;
     if (!it) return empty("Item not found", this.id ?? "");

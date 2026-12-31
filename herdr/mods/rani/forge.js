@@ -4,6 +4,7 @@ import { h_flex, v_flex, Input, InputState, TextView } from "gpui-base";
 import { setShared, theme } from "herdr";
 import { act, ago, autoMinutes, openUrl, plural, refreshForge, script, stamp, store, who } from "./data.js";
 import { C, Composer, btn, chip, heading, icon, label, linkRow, mono, rich, slab, stat } from "./ui.js";
+import { linksOnly } from "./text.js";
 import { empty, sheet, split } from "./frame.js";
 
 const DAY = 86400000, PAGE = 40;
@@ -30,7 +31,7 @@ export class ForgeView {
     this.kind = p.view; this.pr = this.kind === "prs"; this.filter = FILTERS[this.kind][0][0]; this.max = PAGE; this.notes = {}; this.checks = {};
     this.search = InputState.new({ placeholder: "Search title, repo#number, label, person…" });
     this.search.on("change", (_e, cx) => { this.max = PAGE; cx.notify(); });
-    this.composer = new Composer(`Write to ${who()} about this ${this.pr ? "PR" : "issue"}… (Enter sends, Shift+Enter for a new line)`, text => act("forge", ["send", this.now?.id ?? "", text], `Sent to ${who()}`));
+    this.composer = new Composer(`Write to ${who()} about this ${this.pr ? "PR" : "issue"}… (Enter sends, Shift+Enter for a new line)`, text => act("forge", ["send", "--", this.now?.id ?? "", text], `Sent to ${who()}`));
   }
   rows() {
     const q = this.search.value().toLowerCase(), test = FILTERS[this.kind].find(f => f[0] === this.filter)[2];
@@ -44,21 +45,21 @@ export class ForgeView {
   load(x, cx) {
     if (this.notes[x.id]) return;
     this.notes[x.id] = { busy: true };
-    cx.spawn(async cx => { try { this.notes[x.id] = { rows: JSON.parse(await script("forge", ["comments", x.id])) }; } catch (e) { this.notes[x.id] = { error: String(e.message ?? e) }; } cx.notify(); });
+    cx.spawn(async cx => { try { this.notes[x.id] = { rows: JSON.parse(await script("forge", ["comments", "--", x.id])) }; } catch (e) { this.notes[x.id] = { error: String(e.message ?? e) }; } cx.notify(); });
   }
   // Names of failed checks: one call per refresh, only for the PR on screen.
   loadChecks(x, cx) {
     const key = `${x.id}|${store.forge.at}`;
     if (x.status?.ci !== "fail" || this.checks[key]) return;
     this.checks[key] = { busy: true };
-    cx.spawn(async cx => { try { this.checks[key] = { rows: JSON.parse(await script("forge", ["checks", x.id])) }; } catch (e) { this.checks[key] = { error: String(e.message ?? e) }; } cx.notify(); });
+    cx.spawn(async cx => { try { this.checks[key] = { rows: JSON.parse(await script("forge", ["checks", "--", x.id])) }; } catch (e) { this.checks[key] = { error: String(e.message ?? e) }; } cx.notify(); });
   }
   // Two clicks, like the choices in the Inbox. It only sends a message to Rani.
   askFix(x, cx) {
     if (this.sending) return;
     if (this.armed !== x.id) { this.armed = x.id; cx.notify(); return; }
     this.sending = true; cx.notify();
-    cx.spawn(async cx => { await act("forge", ["send", x.id, `Please fix this PR: ${problems(x).join(", ")}.`], `Sent to ${who()}`); this.sending = false; this.armed = null; cx.notify(); });
+    cx.spawn(async cx => { await act("forge", ["send", "--", x.id, `Please fix this PR: ${problems(x).join(", ")}.`], `Sent to ${who()}`); this.sending = false; this.armed = null; cx.notify(); });
   }
   role(x) { return x.roles.includes("review") ? ["REVIEW", C.cyan] : x.roles.includes("assigned") ? ["ASSIGNED", C.lime] : [this.pr ? "MY PR" : "CREATED BY ME", C.purple]; }
   row(x) {
@@ -83,7 +84,7 @@ export class ForgeView {
         .children(k.rows?.length ? k.rows.map(name => mono(name, 11).w_full()) : [mono(k.error ?? (k.rows ? "No readable names." : "Fetching…"), 10).text_color(t.muted)])))
       .child(heading("01", "LINK")).child(linkRow("link", { label: `${x.key} on ${x.host === "github.com" ? "GitHub" : "GitLab"}`, url: x.url }, () => openUrl(x.url)))
       .child(heading("02", "LATEST COMMENTS")).children(n.rows?.length ? n.rows.map((c, i) => v_flex().w_full().mb(7).p(9).gap(4).border(1).border_color(C.grey).border_l(4).bg(t.raised).child(mono(`${c.by} · ${stamp(c.at)}`, 9.5).font_bold().text_color(C.cyan)).child(div().w_full().text_size(11.5).line_height("16px").child(c.text))) : [mono(n.error ?? (n.rows ? "No comments yet." : "Fetching…"), 10).text_color(t.muted)])
-      .child(heading("03", "DESCRIPTION")).child(div().w_full().p(12).border(1.5).border_color(C.grey).text_size(12).child(x.body ? TextView.markdown(`b-${x.id}`, x.body).raw_html(false).selectable(true) : "No description.")),
+      .child(heading("03", "DESCRIPTION")).child(div().w_full().p(12).border(1.5).border_color(C.grey).text_size(12).child(x.body ? TextView.markdown(`b-${x.id}`, linksOnly(x.body)).raw_html(false).selectable(true) : "No description.")),
       v_flex().flex_none().px(20).py(11).gap(8).border_t(1.5).border_color(C.white).child(h_flex().w_full().gap(7).items_center().child(mono(`SEND TO ${who().toUpperCase()} · ${x.key.split("/").pop().toUpperCase()}`, 10).font_bold().text_color(C.lime)).child(mono(sent ? `last sent ${stamp(sent)}` : "never sent", 10).text_color(t.muted)).child(div().flex_1())
         .when(this.pr && broken(x), el => el.child(btn("fix", this.armed !== x.id ? `{pickaxe} ASK ${who().toUpperCase()} TO FIX IT` : this.sending ? "SENDING…" : "CLICK AGAIN TO SEND", (_e, cx) => this.askFix(x, cx), { solid: this.armed === x.id ? C.lime : null, color: C.orange, small: true })))).child(this.composer.render("forge"))];
   }
