@@ -204,19 +204,6 @@ def comments(kind, x):
     return rows[-5:]
 
 
-def about(x):
-    """Status lines for Rani; check names are other people's text."""
-    st = x.get("status", UNKNOWN)
-    out = ["Status: CI " + {"pass": "passed", "fail": "failed", "run": "running", "none": "none"}.get(st["ci"], "unknown")
-           + " | conflict " + {True: "yes", False: "no"}.get(st["conflict"], "unknown")
-           + " | review " + {"approved": "approved", "changes": "changes requested", "pending": "pending"}.get(st["review"], "unknown")]
-    if st["ci"] == "fail":
-        try: names = checks(x)
-        except Exception: names = None
-        out.append("Failed checks: " + (core.short(", ".join(names), 1500) or "no readable names" if names is not None else "could not fetch their names"))
-    return out
-
-
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     s = p.add_subparsers(dest="cmd", required=True)
@@ -242,8 +229,7 @@ def main():
         try: print(json.dumps(checks(x), ensure_ascii=False))
         except Exception as e: raise SystemExit("Could not fetch the check names: " + " ".join(str(e).split()))
     else:
-        core.to_coordinator("\n".join([f"[{'PR' if kind == 'prs' else 'Issue'} {x['key']}] {a.text}", f"Item: {x['title']} | by {x['author']} | {x['host']}",
-                                       "Link: " + x["url"], *(about(x) if kind == "prs" else []), f"Full details: python3 -I scripts/forge.py show {x['id']}", core.NOTE]))
+        core.to_coordinator(core.about("PR" if kind == "prs" else "Issue", x["id"], a.text, "forge"))
         with core.edit("sent.json", {}) as sent: sent[x["id"]] = core.now()
 
 

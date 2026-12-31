@@ -22,17 +22,6 @@ def get(store, id):
     return store["items"][id]
 
 
-def message(it, head):
-    out = [f"[Inbox {it['id']}] {head}",
-           f"Item: {it['title']} | {it['type']}, {it['urgency']} | from {it['from']} | source {it['source']}"]
-    if it.get("ask"): out.append("Asked: " + it["ask"])
-    if it.get("options"): out.append("Options: " + " / ".join(it["options"]))
-    if it.get("links"): out.append("Links: " + " · ".join(f"{l['label']} {l['url']}" for l in it["links"]))
-    if it.get("related"): out.append("Related: " + it["related"])
-    out += [f"Full details: python3 -I scripts/inbox.py show {it['id']}", core.NOTE]
-    return "\n".join(out)
-
-
 def fields(p):
     p.add_argument("--type", choices=TYPES)
     p.add_argument("--urgency", choices=URGENCY)
@@ -80,11 +69,15 @@ def main():
         return
     if a.cmd == "send":
         it = get(core.read("inbox.json", EMPTY), a.id)
+        if a.choice and a.text not in it.get("options", []): raise SystemExit("The options of this item have changed. Look at it again, then choose.")
         head = ("choose: " if a.choice else "") + a.text
-        core.to_coordinator(message(it, head))
+        # An option's text may come from someone else, so only its number is sent; `choice` keeps the text as it was when it was chosen.
+        said = f'choose: option {it["options"].index(a.text) + 1} (its text is in "choice")' if a.choice else a.text
+        core.to_coordinator(core.about("Inbox", it["id"], said, "inbox"))
         with core.edit("inbox.json", EMPTY) as store:
             it = get(store, a.id)
             it["sent_at"] = core.now()
+            if a.choice: it["choice"] = a.text
             core.log(it, "sent", f"sent to {core.CFG['name']}: " + core.short(head, 160))
         return
 
@@ -115,7 +108,7 @@ def main():
     print(it["id"])
 
     if a.cmd == "capture" and not a.note_only:
-        core.to_coordinator(f"[Inbox {it['id']}] complete: {a.title}\nFull details: python3 -I scripts/inbox.py show {it['id']}")
+        core.to_coordinator(core.about("Inbox", it["id"], "complete: " + a.title, "inbox"))
         with core.edit("inbox.json", EMPTY) as store:
             it = get(store, it["id"])
             it.update(sent_at=core.now(), now=core.CFG["name"] + " is completing it", now_at=core.now())
