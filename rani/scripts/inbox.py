@@ -1,4 +1,4 @@
-"""The Boss's Inbox: things to answer, review, decide, or do."""
+"""The user's Inbox: things to answer, review, decide, or do."""
 import argparse, json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import core
@@ -61,12 +61,12 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     s = p.add_subparsers(dest="cmd", required=True)
     a = s.add_parser("add"); a.add_argument("title"); fields(a)
-    a = s.add_parser("capture", help="quick note from the Boss, then ask Rani to complete it")
+    a = s.add_parser("capture", help="quick note from the user, then ask Rani to complete it")
     a.add_argument("title"); a.add_argument("--urgent", action="store_true"); a.add_argument("--note-only", action="store_true")
     a = s.add_parser("update"); a.add_argument("id"); a.add_argument("--title"); a.add_argument("--now", help="current status"); fields(a)
     for name in ("show", "done", "drop"):
         s.add_parser(name).add_argument("id")
-    a = s.add_parser("send", help="send the Boss's message about this item to Rani"); a.add_argument("id"); a.add_argument("text"); a.add_argument("--choice", action="store_true")
+    a = s.add_parser("send", help="send the user's message about this item to Rani"); a.add_argument("id"); a.add_argument("text"); a.add_argument("--choice", action="store_true")
     s.add_parser("list")
     a = p.parse_args()
 

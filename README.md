@@ -8,7 +8,7 @@ An English fork of [egagofur/herdr-pzn-template](https://github.com/egagofur/her
 
 One coordinator agent named **Rani** and many workers, on one [Herdr](https://github.com/herdrdev/herdr) screen. Inspired by a Programmer Zaman Now video, [Programmer Wajib Punya AI Agent Harness](https://www.youtube.com/watch?v=4SwP4-2CL54) (in Indonesian). This is a community project, not an official PZN or Herdr one.
 
-You talk to Rani. Rani picks the repo, starts workers, watches them, and asks when it needs your decision.
+You and Rani work as partners: you talk to Rani, and Rani picks the repo, starts workers, watches them, and asks when it needs your decision.
 
 ## Install with an agent
 
@@ -133,7 +133,7 @@ The tab, the running session, buttons, and messages follow the new name; the con
 | `agent`, `agents` | Default worker agent, and each agent's command |
 | `repo_roots` | Folders where Rani looks for repos |
 | `github`, `gitlab_hosts` | Where PRs and issues come from |
-| `boss`, `coordinator`, `space` | What to call you, the coordinator's name (change it with `name.py`), the space's name |
+| `boss`, `coordinator`, `space` | Your name, so Rani and the workers can use it (`Partner` = not given), the coordinator's name (change it with `name.py`), the space's name |
 | `local_mcp` | MCP servers that only work on this computer, so the guard doesn't hold them |
 | `notify` | Notifications; turn them on with `notify.py` |
 | `adapters` | Managed with `adapter.py` |

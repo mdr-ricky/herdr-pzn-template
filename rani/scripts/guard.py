@@ -1,4 +1,4 @@
-"""PreToolUse hook: hold actions that reach beyond this computer until the Boss approves them.
+"""PreToolUse hook: hold actions that reach beyond this computer until the user approves them.
 
 It reads shell commands and MCP tool names. This is a fence for agents that make mistakes, not a sandbox for programs that hide on purpose.
 What it can't be sure about is held too. A worker may push normally to its own branch.

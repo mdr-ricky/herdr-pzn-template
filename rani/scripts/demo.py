@@ -11,7 +11,7 @@ INBOX = [
 ITEMS = [
     ("queued", "build", "Tidy up the checkout error messages", "waiting for a free worker", "", ""),
     ("working", "build", "Add product search", "14 of 18 tests pass, empty results are next", "", ""),
-    ("needs_decision", "build", "Resend receipt emails", "waiting for the Boss", "Resend automatically 3 times, or is a manual button enough? I suggest 3 automatic retries.", ""),
+    ("needs_decision", "build", "Resend receipt emails", "waiting for you", "Resend automatically 3 times, or is a manual button enough? I suggest 3 automatic retries.", ""),
     ("done", "ship", "Fix the cart total", "", "", "The discount is now applied before shipping. 6 new tests, all passing."),
 ]
 

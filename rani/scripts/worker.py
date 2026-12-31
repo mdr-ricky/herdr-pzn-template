@@ -4,7 +4,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import agents, core
 from tracker import EMPTY
 
-BRIEF = """You are the worker for item {id}. This task comes from {boss} through {rani} (the coordinator, session `{rani}`).
+BRIEF = """You're the worker for item {id}, on the same team as {rani} (the coordinator, session `{rani}`). This task comes from {boss} through {rani}. Talk to {boss} like a teammate: friendly, clear, and direct, honest about problems, no titles. The tone is relaxed; the rules below are not.
 
 TASK:
 {task}
@@ -33,7 +33,7 @@ If SendMessage is not available, tracker.py with --report is enough."""
 TRACK = """5. You have no direct message channel to {rani}. Every tracker.py call with --decision or --report, run from this worktree, tells {rani} automatically. Put the options and your recommendation in --decision.
 6. When you finish, fill --report with: {done}"""
 DONE = "the item, where the result is (branch and SHA, pushed or not), files changed, tests/checks and their results, what could not be verified, and decisions needed."
-STANDBY = "You are the standby worker for this repo. Read the README and the repo's rules, and look at the git state. Then greet {boss} briefly in this tab: the state of the repo, and ask what to do. Don't change anything before you have a task."
+STANDBY = "You are the standby worker for this repo. Read the README and the repo's rules, and look at the git state. Then say a short, friendly hello to {boss} in this tab: the state of the repo, and ask what we're working on. Don't change anything before you have a task."
 
 
 def git(repo, *args, timeout=30):
@@ -88,7 +88,7 @@ def start(a):
         r = git(repo, "worktree", "add", *([tree, branch] if exists else ["--no-track", "-b", branch, tree, ref]), timeout=120)
         if r.returncode: raise SystemExit("worktree failed: " + r.stderr.strip())
 
-    session, boss, rani = str(uuid.uuid4()), core.CFG["boss"], core.CFG["coordinator"]
+    session, boss, rani = str(uuid.uuid4()), "your partner" if core.CFG["boss"] == core.NO_NAME else core.CFG["boss"], core.CFG["coordinator"]
     task = a.task or STANDBY.format(boss=boss)
     words = dict(boss=boss, rani=rani, branch=branch, outbound=OUTBOUND, done=DONE)
     brief = BRIEF.format(id=a.id, root=core.ROOT, task=task, rules=RULES[hold or "own"].format(**words), report=(SEND if agent == "claude" else TRACK).format(**words), **words)

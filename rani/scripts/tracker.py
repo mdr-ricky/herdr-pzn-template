@@ -57,7 +57,7 @@ def main():
         a.add_argument("--phase", choices=["build", "ship"])
         a.add_argument("--next"); a.add_argument("--report"); a.add_argument("--decision")
         a.add_argument("--status", choices=STATUS); a.add_argument("--title"); a.add_argument("--ref", help="e.g. #123 or !45")
-    a = s.add_parser("send", help="send the Boss's message about this item to Rani"); a.add_argument("id"); a.add_argument("text")
+    a = s.add_parser("send", help="send the user's message about this item to Rani"); a.add_argument("id"); a.add_argument("text")
     a = p.parse_args()
 
     if a.cmd == "list":

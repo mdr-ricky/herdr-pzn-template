@@ -2,7 +2,7 @@
 import { ROOT } from "./local.js"; // written by install.py
 import { agents, exec, home, notify, readTextFile, setShared, shared, spaces, watchFolder, window } from "herdr";
 
-const EMPTY = { config: { boss: "Boss", coordinator: "rani", name: "Rani", space: "kerja", max_workers: 3, laptop: "auto", mode: { id: "programmer-gaji-umr", poll: 15 } }, inbox: [], inbox_closed: [], items: [], stats: {}, usage: {}, izin: [], sent: {}, adapters: [], forge: { daily: {}, repos: [], errors: {} } };
+const EMPTY = { config: { boss: "Partner", coordinator: "rani", name: "Rani", space: "kerja", max_workers: 3, laptop: "auto", mode: { id: "programmer-gaji-umr", poll: 15 } }, inbox: [], inbox_closed: [], items: [], stats: {}, usage: {}, izin: [], sent: {}, adapters: [], forge: { daily: {}, repos: [], errors: {} } };
 // Module state is shared by all copies of this mod; setShared("rani.rev") redraws them.
 export const store = { snap: EMPTY, forge: { prs: [], issues: [], errors: {} }, busy: false, size: { width: 1200, height: 760 }, open: null };
 const bump = () => setShared("rani.rev", Date.now());

@@ -24,7 +24,7 @@ class Agents(Base):
         for a in (["init", "-q", "-b", "main", self.repo], ["-C", self.repo, "-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-q", "--allow-empty", "-m", "x"]):
             subprocess.run(["git", *a], check=True, env=self.env)
 
-    def start(self, id, *args, **k): return self.rani_py("worker", "start", id, "--repo", self.repo, "--title", id, "--task", "cek {repo}", *args, **k)
+    def start(self, id, *args, task="cek {repo}", **k): return self.rani_py("worker", "start", id, "--repo", self.repo, "--title", id, *(["--task", task] if task else []), *args, **k)
     def tab(self): return json.loads(self.get("tabs.json"))[-1]
     def item(self, id): return json.loads(self.get("rani ku/data/tracker.json"))["items"][id]
 
@@ -53,6 +53,21 @@ class Agents(Base):
         self.assertIn("Your name is Mbak Siti (session `mbak-siti`)", self.get("rani ku/data/name.md"))
         self.rani_py("snapshot"); self.assertEqual(json.loads(self.get("rani ku/data/snapshot.json"))["config"]["name"], "Mbak Siti")
         self.install(); self.assertEqual(cfg(), "mbak-siti")  # an update keeps it
+
+    def test_partner_name(self):
+        def told(name=None):
+            cfg = json.loads(self.get("rani ku/config.json")); cfg.pop("boss", None); cfg.update({"boss": name} if name is not None else {}); self.put("rani ku/config.json", json.dumps(cfg))
+            self.run_py("-c", "import sys; sys.path.insert(0, sys.argv[1]); import core; core.tell_name()", os.path.join(self.rani, "scripts"))
+            self.start("a"); brief = self.tab()["task"]; self.start("s", task=None); hello = self.tab()["task"]; os.remove(os.path.join(self.tmp, "tabs.json"))
+            self.rani_py("inbox", "capture", "x", "--note-only"); note = list(json.loads(self.get("rani ku/data/inbox.json"))["items"].values())[-1]
+            return self.get("rani ku/data/name.md"), brief, hello, note["from"]
+        for old in (None, "Partner", "Bos", "Boss"):  # no name given, or a default from before
+            name, brief, hello, sender = told(old)
+            self.assertEqual((name, sender), ("Your name is Rani (session `rani`).\n", "Partner"), old)
+            for text in (brief, hello): self.assertIn("your partner", text); self.assertNotRegex(text, r"(?i)\bboss?\b")
+        name, brief, hello, sender = told("Sari")
+        self.assertEqual((name, sender), ("Your name is Rani (session `rani`). Your partner's name is Sari.\n", "Sari"))
+        for text in (brief, hello): self.assertIn("Sari", text); self.assertNotIn("your partner", text)
 
     def test_model(self):
         self.start("a", "--model", "opus"); self.assertEqual(self.tab()["argv"][-2:], ["--model", "opus"])

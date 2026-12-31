@@ -54,7 +54,7 @@ export class PanelView {
         .when(Boolean(store.error), el => el.child(div().w_full().mb(10).p(8).border(1.5).border_color(C.red).child(mono(store.error, 10).text_color(C.red))))
         .child(slab(C.orange, v_flex().p(12).gap(9)
           .child(rich(greeting(), 18, null).font_bold())
-          .child(rich(asks.length ? `${plural(asks.length, "item needs", "items need")} an answer {pickaxe}` : n ? `${plural(n, "thing")} in the inbox {eye}` : "Ready! Waiting for a task from the Boss {bolt}", 11.5).font_bold().text_color(asks.length || n ? C.orange : C.lime))
+          .child(rich(asks.length ? `${plural(asks.length, "item needs", "items need")} an answer {pickaxe}` : n ? `${plural(n, "thing")} in the inbox {eye}` : "Ready when you are {bolt}", 11.5).font_bold().text_color(asks.length || n ? C.orange : C.lime))
           .child(mono("Workers & tasks board", 10).text_color(t.muted))
           .when(f.repos.length > 0, el => el.child(mono(`ISSUES ${f.repos.map(([r, c]) => `${r.toUpperCase()} ${c}`).join(" · ")}`, 9.5).text_color(t.muted)))
           .child(mono(`PRS & ISSUES ${stamp(f.at)}${store.busy ? " · fetching…" : ""}`, 9.5).text_color(t.muted))

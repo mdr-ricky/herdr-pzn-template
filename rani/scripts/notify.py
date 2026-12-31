@@ -1,4 +1,4 @@
-"""Notifications for things that need the Boss: new messages, decisions, worker permissions, and PR reviews. Off by default."""
+"""Notifications for things that need the user: new messages, decisions, worker permissions, and PR reviews. Off by default."""
 import argparse, datetime, hashlib, os, plistlib, re, shutil, socket, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import core, adapter
