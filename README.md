@@ -6,7 +6,7 @@ An English fork of [egagofur/herdr-pzn-template](https://github.com/egagofur/her
 
 *The mockup shows the original Indonesian screens. In this fork the same screens are in English.*
 
-One coordinator agent named **Rani** and many workers, on one [Herdr](https://github.com/herdrdev/herdr) screen. Inspired by a Programmer Zaman Now video, [Programmer Wajib Punya AI Agent Harness](https://www.youtube.com/watch?v=4SwP4-2CL54) (in Indonesian). This is a community project, not an official PZN or Herdr one.
+One coordinator agent named **Rani** and many workers, on one [Herdr](https://github.com/herdrdev/herdr-app) screen. Inspired by a Programmer Zaman Now video, [Programmer Wajib Punya AI Agent Harness](https://www.youtube.com/watch?v=4SwP4-2CL54) (in Indonesian). This is a community project, not an official PZN or Herdr one.
 
 You and Rani work as partners: you talk to Rani, and Rani picks the repo, starts workers, watches them, and asks when it needs your decision.
 
@@ -23,7 +23,7 @@ Don't ask for tokens or passwords; if a login is needed, I'll do it.
 
 ## Install by hand
 
-You need [Herdr](https://github.com/herdrdev/herdr), [Claude Code](https://claude.com/claude-code), Git, and Python 3.9+. `gh` and `glab` are optional.
+You need [Herdr](https://github.com/herdrdev/herdr-app), [Claude Code](https://claude.com/claude-code), Git, and Python 3.9+. `gh` and `glab` are optional.
 
 ```bash
 git clone https://github.com/mdr-ricky/herdr-pzn-template ~/herdr-pzn-template
@@ -158,7 +158,7 @@ The Board shows the profile of the space on screen, with buttons to switch and a
 
 **After a `/login` in a running session** Claude Code can continue it as a copy, with a new id and no name. The guard then no longer knows the worker and asks before its pushes. Run `worker.py relink <item>` (always asks you) or, for Rani, `name.py restore`.
 
-If you use the `profiles` mod for Herdr, Rani's space is put in the profile with the same name there. `check` also tells you when the `claude-accounts` mod would use another account in that space.
+If you use the `profiles` mod for Herdr, Rani's space is put in the profile with the same id there (`work` for a profile added as `work`). `check` also tells you when the `claude-accounts` mod would use another account in that space.
 
 ## Settings
 
@@ -173,7 +173,7 @@ If you use the `profiles` mod for Herdr, Rani's space is put in the profile with
 | `github`, `gitlab_hosts` | Where PRs and issues come from |
 | `account` | The accounts this profile must use; change them with `profile.py set` |
 | `boss`, `coordinator`, `space` | Your name, so Rani and the workers can use it (`Partner` = not given), the coordinator's name (change it with `name.py`), the space's name |
-| `local_mcp` | MCP servers that only work on this computer, so the guard doesn't hold them |
+| `local_mcp` | MCP servers that only work on this computer, so the guard doesn't hold them. Browser servers such as `playwright` don't belong here: they can click and send on any website |
 | `notify` | Notifications; turn them on with `notify.py` |
 | `adapters` | Managed with `adapter.py` |
 
@@ -224,7 +224,8 @@ python3 -I ~/rani/scripts/notify.py disable
 - The board only reads from GitHub, GitLab, Mattermost, and Slack. The Slack token is read through `token_command` on every run and is not stored.
 - Outbound actions by Rani and the workers are held by the [guard](#outbound-action-guard).
 - Messages, issues, and PRs you forward to Rani are also sent to your AI model provider. Check your company's rules.
-- All board data is stored locally in `~/rani/data/`.
+- All board data is stored locally in `~/rani/data/`. Rani's folders are readable only by you.
+- Pictures in issues, PRs and messages are shown as links, so opening an item loads nothing from other sites.
 
 ### Outbound action guard
 
@@ -247,7 +248,7 @@ A program the guard doesn't know is asked about when it is given a path there, b
 
 When a profile names a GitHub account, the guard also checks the real login before any `gh` command, asks if it is wrong or can't be checked, and names the account in its question.
 
-There are two exceptions for workers: a normal push to their own branch from their own worktree, and uploading evidence images from that worktree to their own GitLab project. Others only see such an image once an MR or comment links to it, which is still asked about, but the guard doesn't check what the image shows. Force pushes, branch deletion, and pushes to other branches are still held. If the hook fails to run, the action is refused.
+There are two exceptions for workers: a normal push to their own branch from their own worktree, and uploading evidence images from that worktree to their own GitLab project. Others only see such an image once an MR or comment links to it, which is still asked about, but the guard doesn't check what the image shows, only that the file is one whole picture. Force pushes, branch deletion, and pushes to other branches are still held. If the hook fails to run, the action is refused.
 
 **Its limits.** This is a fence for agents that make mistakes, not a sandbox. It doesn't catch programs that hide what they do (a script is read before it runs, but not what it imports, nor an address it builds itself), clicks in a browser, other agents started from inside a session, or Claude sessions you open yourself outside the template. The GitHub check happens just before the command runs or before you approve it, so a login that disappears after that moment is not noticed, and `gh` inside a script is only checked for changes, not for its account. For important branches, keep branch protection on in GitHub or GitLab.
 
@@ -263,7 +264,7 @@ python3 install.py --uninstall
 
 One run updates or removes the scripts in every profile's folder. `--doctor` reports a folder with another version.
 
-`--uninstall` restores the default layout and the old status line, and turns notifications off. The config and data in `~/rani` and the other profiles' folders are left alone, and so are the Claude folders.
+`--uninstall` restores the default layout and the old status line, and turns notifications off. If you changed the status line after installing, it is left alone and you get a warning when it still points to Rani's script. Each change to Claude's `settings.json` keeps its own backup next to it (`settings.json.bak-rani-<time>`). The config and data in `~/rani` and the other profiles' folders are left alone, and so are the Claude folders.
 
 To go back to a version without profiles, first remove the extra ones (`profile.py remove <id>`, which keeps their data and config), then check out the old version and run its `install.py`. The first profile goes on as before, but an old version ignores its account settings and uses `~/.claude` and gh's active account. After an update, `profile.py add` with the same id picks the data up again.
 

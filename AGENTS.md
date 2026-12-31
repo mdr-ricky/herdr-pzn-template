@@ -12,7 +12,7 @@ You are installing this template on your user's computer. Work through the steps
 ```bash
 python3 install.py --check
 ```
-Anything marked `MISSING` has to be fixed first. Herdr: https://github.com/herdrdev/herdr. If `hc` or the `mods` folder doesn't exist yet, ask the user to open the Herdr app once and let it finish setting up.
+Anything marked `MISSING` has to be fixed first. Herdr: the desktop app, from https://github.com/herdrdev/herdr-app or https://herdr.dev/download/ (`herdrdev/herdr` is another program). If `hc` or the `mods` folder doesn't exist yet, ask the user to open the Herdr app once and let it finish setting up.
 
 ## 2. Ask the user (once, all together)
 1. The folder that holds their repos (`--repo-root`, can be more than one).
