@@ -1,7 +1,7 @@
 """Notifications for things that need the user: new messages, decisions, worker permissions, and PR reviews. Off by default."""
 import argparse, datetime, hashlib, os, plistlib, re, shutil, socket, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import core, adapter
+import accounts, core, adapter
 
 MAC = sys.platform == "darwin"
 HOME = os.path.expanduser("~")
@@ -29,7 +29,7 @@ def quiet(hours):
 
 
 def deliver(body):
-    title = core.CFG["name"]
+    title = core.title()
     r = core.sh(["osascript", *(x for line in SHOW for x in ("-e", line)), "--", title, body] if MAC else ["notify-send", "--", title, body])
     return core.short(r.stderr or "failed", 200) if r.returncode else None
 
@@ -73,6 +73,8 @@ def look(errors):
                                      {f"{i['id']}@{i['ext_at']}": i["id"] for i in items if i["status"] == "open" and i.get("ext", "").startswith(x["name"] + ":")})
     tracker = core.read("tracker.json", {"items": {}})["items"].values()
     out["decision"] = ("{who} {need} a decision", {i["id"] + ":" + hashlib.sha256(i["decision"].encode()).hexdigest()[:8]: i["id"] for i in tracker if i["status"] == "needs_decision"})
+    wrong = accounts.refresh(core.load_config()["notify"]["minutes"])
+    out["account"] = ("{who} login needs attention", {k + ":" + hashlib.sha256(v.encode()).hexdigest()[:8]: k for k, v in wrong.items() if not v.startswith(accounts.UNSURE)})
     try: out["blocked"] = ("{who} {need} permission", blocked())
     except (SystemExit, Exception) as e: out["blocked"] = ("", None); errors["Herdr"] = core.short(str(e), 200)
     if has_forge():
@@ -96,7 +98,7 @@ def check(cfg, st):
         if before is not None: fresh.setdefault(text, []).extend(name for key, name in events.items() if key not in before)
         kept = {k: t for k, t in (before or {}).items() if source.startswith("prs|") and now - t < PR_GONE}
         seen[source] = {**kept, **dict.fromkeys(events, now)}
-    body = " · ".join(text.format(n=len(names), s="" if len(names) == 1 else "s", need="needs" if len(names) == 1 else "need", who=("Worker " if len(names) == 1 else "Workers ") + ", ".join(core.short(n, 40) for n in names) if len(names) < 4 else f"{len(names)} workers")
+    body = " · ".join(text.format(n=len(names), s="" if len(names) == 1 else "s", need="needs" if len(names) == 1 else "need", who=("" if "login" in text else "Worker " if len(names) == 1 else "Workers ") + ", ".join(core.short(n, 40) for n in names) if len(names) < 4 else f"{len(names)} workers")
                       for text, names in fresh.items() if names)
     if body:
         failed = deliver(body)

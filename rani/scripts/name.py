@@ -14,6 +14,8 @@ def slug(text):
 def change(text):
     old, new = core.CFG["coordinator"], slug(text)
     if new == old: print("The name is already " + core.CFG["name"]); return
+    owner = next((p["name"] for p, cfg in core.everyone() if p["root"] != core.ROOT and cfg["coordinator"] == new), None)
+    if owner: raise SystemExit(f"The coordinator of {owner} is already called {new}. Names must differ, or messages could reach the wrong one.")
     tab = lambda t: (t.get("where") or "").removeprefix(core.CFG["space"] + " / ") if t.get("state") == "live" else ""
     tabs = {tab(t): t for t in core.terminals() if (t.get("where") or "").startswith(core.CFG["space"] + " / ")}
     if new in tabs: raise SystemExit(f"There is already a tab named {new}")
@@ -36,12 +38,22 @@ def change(text):
     print("The coordinator's name is now " + name)
 
 
+def restore():
+    import worker
+    t, tab = core.find_terminal(core.CFG["coordinator"]), core.CFG["coordinator"]
+    if not t: raise SystemExit(f"{core.CFG['name']} is not running")
+    _, name, state, _, _ = worker.session_of(t["address"], core.claude_dir())
+    if name == tab: print("The session still has its name " + tab)
+    else: worker.restore_name(t["address"], name, tab, state)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__); s = p.add_subparsers(dest="cmd", required=True)
-    s.add_parser("show"); s.add_parser("set").add_argument("name")
+    s.add_parser("show"); s.add_parser("set").add_argument("name"); s.add_parser("restore", help="give the running session its name back after a /login dropped it")
     a = p.parse_args()
     if a.cmd == "set": change(a.name)
+    elif a.cmd == "restore": restore()
     else: print(f"{core.CFG['name']} (tab {core.CFG['coordinator']})")
 
 
-main()
+if __name__ == "__main__": main()

@@ -1,7 +1,7 @@
 """Start and stop workers: each is its own agent session (Claude Code by default), in its own worktree and Herdr tab."""
 import argparse, json, os, re, sys, time, uuid
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import agents, core
+import accounts, agents, core
 from tracker import EMPTY
 
 BRIEF = """You're the worker for item {id}, on the same team as {rani} (the coordinator, session `{rani}`). This task comes from {boss} through {rani}. Talk to {boss} like a teammate: friendly, clear, and direct, honest about problems, no titles. The tone is relaxed; the rules below are not.
@@ -40,9 +40,26 @@ def git(repo, *args, timeout=30):
     return core.sh(["git", "-C", repo, *args], timeout=timeout)
 
 
-def live_workers():
-    prefix = core.CFG["space"] + " / w-"
-    return [t for t in core.terminals() if t.get("state") == "live" and (t.get("where") or "").startswith(prefix)]
+def live_workers(cfg=None, terms=None):
+    prefix = (cfg or core.CFG)["space"] + " / w-"
+    return [t for t in (core.terminals() if terms is None else terms) if t.get("state") == "live" and (t.get("where") or "").startswith(prefix)]
+
+
+def under(repo, roots): return max((len(r) for r in (os.path.realpath(os.path.expanduser(x)) for x in roots) if (repo + os.sep).startswith(r + os.sep)), default=0)
+
+
+def misfit(repo):
+    """Why this repo looks like it belongs to another profile or identity, or None."""
+    a, why = core.CFG["account"], []
+    others = [(p["name"], under(repo, cfg["repo_roots"])) for p, cfg in core.everyone() if p["root"] != core.ROOT]
+    name, best = max(others, key=lambda x: x[1], default=("", 0))
+    if best > under(repo, core.CFG["repo_roots"]): why.append(f"it is in a repo folder of {name}")
+    local = git(repo, "config", "--local", "user.email").stdout.strip()
+    if a["git_email"] and local and local.lower() != a["git_email"].lower(): why.append(f"it commits as {local}, this profile as {a['git_email']}")
+    m = re.match(r"(?:ssh://)?[^@/:]+@([^:/]+)", git(repo, "remote", "get-url", "origin").stdout.strip())
+    known = {cfg["account"]["ssh_host"] for _, cfg in core.everyone()} - {""}
+    if a["ssh_host"] and m and m[1] != a["ssh_host"] and (m[1] in known or m[1] == "github.com" or m[1].endswith(".github.com")): why.append(f"it pushes through the SSH host {m[1]}, this profile uses {a['ssh_host']}")
+    return "; ".join(why) or None
 
 
 def app(command, args):
@@ -60,6 +77,11 @@ def space_id():
 
 
 def start(a):
+    # Every profile takes the same lock: worker names and the worker limit are shared by all of them.
+    with core.lock("start", root=core.MAIN): begin(a)
+
+
+def begin(a):
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", a.id): raise SystemExit("id: lowercase letters, digits, and -")
     repo = os.path.realpath(os.path.expanduser(a.repo))
     top = git(repo, "rev-parse", "--show-toplevel").stdout.strip()
@@ -68,9 +90,19 @@ def start(a):
     agent, argv, model = agents.pick(a.agent, a.model)
     hold = agents.HOLD.get(agent)
     tab = "w-" + a.id
-    running = live_workers()
-    if any(t["where"].endswith(" / " + tab) for t in running): raise SystemExit(f"Worker {tab} is already running")
-    if len(running) >= core.CFG["max_workers"]: raise SystemExit(f"Worker limit reached ({core.CFG['max_workers']}). Stop one first.")
+    terms, running = core.terminals(), []
+    for p, cfg in core.everyone():
+        mine = live_workers(cfg, terms); running += mine
+        if any(t["where"].endswith(" / " + tab) for t in mine): raise SystemExit(f"Worker {tab} is already running" + (f" in {p['name']}" if p["root"] != core.ROOT else ""))
+        if p["root"] != core.ROOT and core.read("tracker.json", EMPTY, p["root"])["items"].get(a.id, {}).get("status", "done") not in ("done", "dropped"):
+            raise SystemExit(f"{p['name']} already has an open item {a.id}. Pick another id: worker names must differ, or messages could reach the wrong one.")
+    if len(running) >= core.CFG["max_workers"]: raise SystemExit(f"Worker limit reached ({core.CFG['max_workers']}" + (", all profiles together" if core.CFG["profile"] else "") + "). Stop one first.")
+    odd = None if a.other_identity else misfit(repo)
+    if odd: raise SystemExit(f"This repo may not belong to {core.CFG['profile']['name'] if core.CFG['profile'] else 'this profile'}: {odd}. Ask first. If it is right after all, add --other-identity (commits then still use this profile's identity).")
+    wrong = {k: v for k, v in accounts.problems().items() if k == "GitHub" or agent == "claude"}
+    for text in wrong.values():
+        if not text.startswith(accounts.UNSURE): raise SystemExit(text)
+        print("Warning:", text, file=sys.stderr)
     space = space_id()
 
     base = a.base or git(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").stdout.strip().removeprefix("origin/") \
@@ -92,7 +124,7 @@ def start(a):
     task = a.task or STANDBY.format(boss=boss)
     words = dict(boss=boss, rani=rani, branch=branch, outbound=OUTBOUND, done=DONE)
     brief = BRIEF.format(id=a.id, root=core.ROOT, task=task, rules=RULES[hold or "own"].format(**words), report=(SEND if agent == "claude" else TRACK).format(**words), **words)
-    run = agents.command(agent, argv, tab=tab, session=session, settings=agents.settings(agent, a.id, model), model=model or "", worktree=tree, item=a.id)
+    run = [*core.env_prefix(), *agents.command(agent, argv, tab=tab, session=session, settings=agents.settings(agent, a.id, model), model=model or "", worktree=tree, item=a.id)]
     mcp = a.mcp or core.CFG["mode"]["mcp"]
     if agent == "claude" and not mcp: run.append("--strict-mcp-config")
     app("tab.new", {"name": tab, "space": space, "folder": tree, "focus": False, "argv": run, "task": brief})
@@ -103,6 +135,7 @@ def start(a):
         time.sleep(0.5)
     if not term: raise SystemExit("The tab was created, but its terminal did not appear within 15 seconds")
     worker = {"name": tab, "agent": agent, "model": model, "terminal": term["address"], "session": session if any("{session}" in x for x in argv) else None, "worktree": tree, "branch": branch, "base": base, "started": core.now()}
+    if agent == "claude" and core.claude_dir(): worker["claude_dir"] = core.claude_dir()
     with core.edit("tracker.json", EMPTY) as store:
         new = a.id not in store["items"]
         it = store["items"].setdefault(a.id, {"id": a.id, "phase": "build", "next": "", "decision": "", "report": "", "created": core.now()})
@@ -127,7 +160,50 @@ def stop(a):
     print("stopped", a.id)
 
 
+def session_of(address, folder):
+    """(session id, name, status, cwd) of the Claude that runs in a terminal, from Herdr's process id and Claude's own session list."""
+    d = json.loads(core.sh([core.binary("hc"), "get", address, "--json"]).stdout or "{}")
+    front = d.get("foreground") or {}
+    if d.get("state") != "live" or not front.get("pid") or os.path.basename((front.get("argv") or [""])[0]) != "claude": raise SystemExit(f"Claude is not running in terminal {address}")
+    try:
+        with open(os.path.join(folder or os.path.expanduser("~/.claude"), "sessions", f"{int(front['pid'])}.json"), encoding="utf-8") as f: s = json.load(f)
+    except (OSError, ValueError): raise SystemExit("Claude's session list has no entry for that terminal")
+    if s.get("pid") != front["pid"] or not re.fullmatch(r"[0-9a-f-]{36}", str(s.get("sessionId"))): raise SystemExit("Claude's session list does not match that terminal")
+    return s["sessionId"], s.get("name") or "", (d.get("status") or {}).get("state"), s.get("cwd") or "", (d.get("labels") or {}).get("where") or ""
+
+
+def restore_name(address, name, tab, state):
+    """/login also drops the session's name, which SendMessage needs. Typed text only counts as a command when the session is idle."""
+    if name == tab: return
+    if state == "working" or state == "blocked": print(f"The session lost its name {tab}, but it is busy. Run this again when it is idle, or type /rename {tab} in its tab."); return
+    core.to_coordinator("/rename " + tab, {"address": address}); print(f"Asked the session to take back its name {tab}")
+
+
+def relink(a):
+    """After a /login that copied the session: record the new session id. Takes no id; the guard asks the user first."""
+    it = core.read("tracker.json", EMPTY)["items"].get(a.id) or {}
+    w, tab = it.get("worker"), "w-" + a.id
+    if not w or it["status"] in ("done", "dropped"): raise SystemExit(f"{a.id} has no open worker")
+    if w.get("agent", "claude") != "claude": raise SystemExit("Only for Claude workers")
+    id, name, state, cwd, where = session_of(w["terminal"], w.get("claude_dir"))
+    if where != f"{core.CFG['space']} / {tab}": raise SystemExit(f"Terminal {w['terminal']} is now {where or 'another tab'}, not {tab}")
+    if os.path.realpath(cwd) != os.path.realpath(w["worktree"]): raise SystemExit(f"That session works in {cwd}, not in the worker's worktree")
+    for p in core.profiles():
+        for other in core.read("tracker.json", EMPTY, p["root"])["items"].values():
+            if (p["root"], other["id"]) != (core.ROOT, a.id) and id in ((other.get("worker") or {}).get("session"), *(other.get("worker") or {}).get("past", [])): raise SystemExit(f"That session belongs to {other['id']}")
+    if id == w["session"]: print(f"{tab} is already linked")
+    else:
+        with core.edit("tracker.json", EMPTY) as store:
+            now = store["items"][a.id]
+            if now.get("worker") != w: raise SystemExit("The worker changed meanwhile. Try again.")
+            now["worker"] = {**w, "session": id, "past": [*w.get("past", []), w["session"]]}
+            core.log(now, "relinked", f"session {w['session']} continues as {id}")
+        print(f"{tab} is linked to its new session")
+    restore_name(w["terminal"], name, tab, state)
+
+
 def repos():
+    if not core.CFG["repo_roots"]: raise SystemExit("There are no repo folders yet. Add one: python3 -I scripts/profile.py folder add <path>")
     for root in core.CFG["repo_roots"]:
         root = os.path.expanduser(root)
         for d, dirs, _ in os.walk(root):
@@ -145,14 +221,17 @@ def main():
     a.add_argument("--mcp", action="store_true", help="turn MCP servers on even if the laptop mode turns them off")
     a.add_argument("--agent", help="from `agents` in the config: " + ", ".join(core.CFG["agents"]))
     a.add_argument("--model", help="that agent's model, e.g. deepseek-v4.1-flash-1017 for droid; empty = from the config")
+    a.add_argument("--other-identity", action="store_true", help="start even though the repo seems to belong to another profile or identity")
     s.add_parser("stop").add_argument("id")
+    s.add_parser("relink", help="link a worker to its session again after a /login copied it").add_argument("id")
     s.add_parser("list"); s.add_parser("repos")
     a = p.parse_args()
     if a.cmd == "start": start(a)
     elif a.cmd == "stop": stop(a)
+    elif a.cmd == "relink": relink(a)
     elif a.cmd == "repos": repos()
     else:
-        for t in live_workers(): print(t["where"].split(" / ")[1], t["address"], t.get("status", "?"), t["cwd"], sep=" | ")
+        for t in live_workers(): print(t["where"].removeprefix(core.CFG["space"] + " / "), t["address"], t.get("status", "?"), t["cwd"], sep=" | ")
 
 
-main()
+if __name__ == "__main__": main()

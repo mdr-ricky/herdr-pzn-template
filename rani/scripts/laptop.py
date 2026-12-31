@@ -9,11 +9,12 @@ def main():
     s.add_parser("status"); s.add_parser("set").add_argument("mode", choices=["auto", *core.MODES])
     a = p.parse_args()
     if a.cmd == "set":
-        with core.edit_config() as cfg: cfg.update(laptop=a.mode, max_workers=None)
+        with core.edit_config(core.MAIN) as cfg: cfg.update(laptop=a.mode, max_workers=None)
         core.CFG = core.load_config()
         # launchd keeps the interval it was started with
-        if core.CFG["notify"]["enabled"] and sys.platform == "darwin":
-            r = core.sh([sys.executable, "-I", os.path.join(core.ROOT, "scripts", "notify.py"), "enable"], timeout=60)
+        for p, cfg in core.everyone() if sys.platform == "darwin" else []:
+            if not cfg["notify"]["enabled"]: continue
+            r = core.sh([sys.executable, "-I", os.path.join(p["root"], "scripts", "notify.py"), "enable"], timeout=60)
             if r.returncode: raise SystemExit("The mode is saved, but the notification schedule could not be updated: " + r.stderr.strip())
     m = core.CFG["mode"]
     print(f"Laptop mode: {m['title']} ({'picked from RAM' if core.CFG['laptop'] == 'auto' else 'set by hand'}, RAM {m['ram']} GB) | worker limit {core.CFG['max_workers']} | MCP servers {'on' if m['mcp'] else 'off'} | checks for data every {m['poll']} min")

@@ -2,4 +2,6 @@ config.json
 worker-settings.json
 rani-settings.json
 data/
+gh/
+profiles.json
 __pycache__/

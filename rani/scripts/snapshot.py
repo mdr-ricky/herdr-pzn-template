@@ -26,7 +26,7 @@ def main():
         try: u = json.load(open(f, encoding="utf-8"))
         except ValueError: continue
         sessions[u["session"]].append(u)
-    use, latest = {}, None
+    use, latest, expected = {}, None, core.CFG["account"]["claude_email"].lower()
     for sid, days in sessions.items():
         days.sort(key=lambda u: u["day"])
         before = days[0].get("start") or 0
@@ -34,7 +34,8 @@ def main():
             cost = max(0, (u["cost"] or 0) - before)
             before = u["cost"] or 0
             if u["day"] >= first: stats[u["day"]]["cost"] += cost
-            if latest is None or u["at"] > latest["at"]: latest = u
+            # quota read while another account was logged in says nothing about this one
+            if (not expected or (u.get("account") or expected).lower() == expected) and (latest is None or u["at"] > latest["at"]): latest = u
         last = days[-1]
         use[sid] = {k: last.get(k) for k in ("cost", "ctx_pct", "ctx_tokens", "ctx_size", "model", "at", "cwd")}
         use[sid]["today"] = cost if last["day"] == today.isoformat() else 0
@@ -51,7 +52,10 @@ def main():
         it = dict(it, history=it.get("history", [])[:40])
         w = it.get("worker")
         if w:
-            it["usage"] = use.get(w["session"])
+            # A /login can copy a session under a new id. The copy starts with the old one's cost, which counts once.
+            chain = [sid for sid in (*w.get("past", []), w["session"]) if sid in use]
+            it["usage"] = {**use[chain[-1]], "today": sum(use[sid]["today"] for sid in chain),
+                           "cost": sum((use[sid]["cost"] or 0) - ((sessions[sid][0].get("start") or 0) if n else 0) for n, sid in enumerate(chain))} if chain else None
             if it["status"] not in ("done", "dropped") and os.path.isdir(w["worktree"]):
                 r = core.sh(["git", "-C", w["worktree"], "status", "--porcelain=v2", "--branch"], timeout=8).stdout.splitlines()
                 ab = next((l.split()[2:] for l in r if l.startswith("# branch.ab")), None)
@@ -64,7 +68,7 @@ def main():
     prs, issues = forge.get("prs", []), forge.get("issues", [])
     per = collections.Counter(x["repo"].split("/")[-1] for x in issues)
     core.write("snapshot.json", {
-        "at": core.now(), "config": core.CFG, "inbox": sorted((i for i in inbox if i["status"] == "open"), key=lambda i: i["created"], reverse=True), "inbox_closed": closed,
+        "at": core.now(), "config": core.CFG, "accounts": core.read("accounts.json", {}).get("problems", {}), "inbox": sorted((i for i in inbox if i["status"] == "open"), key=lambda i: i["created"], reverse=True), "inbox_closed": closed,
         "items": sorted(out, key=lambda i: i["updated"], reverse=True), "stats": stats, "usage": use, "limits": (latest or {}).get("limits"),
         "izin": asks[-20:], "adapters": adapter.status(), "sent": core.read("sent.json", {}),
         "forge": {"at": forge.get("at"), "review": sum("review" in x["roles"] and not x["draft"] for x in prs), "mine": sum("mine" in x["roles"] for x in prs),

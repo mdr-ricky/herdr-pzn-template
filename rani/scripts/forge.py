@@ -2,7 +2,7 @@
 import argparse, json, os, sys
 from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import core
+import accounts, core
 
 GH_PR = "number,title,url,repository,author,createdAt,updatedAt,labels,isDraft,commentsCount,body,id"
 GH_ISSUE = "number,title,url,repository,author,createdAt,updatedAt,labels,commentsCount,body,assignees"
@@ -25,7 +25,7 @@ jobs(statuses:[FAILED,CANCELED],first:100){nodes{name allowFailure}}}}}}"""
 
 
 def gh(kind, who, role):
-    r = core.sh(["gh", "search", kind, f"--{who}=@me", "--state=open", "--limit", "100", "--json", GH_PR if kind == "prs" else GH_ISSUE], timeout=45)
+    r = core.sh(["gh", "search", kind, f"--{who}=@me", "--state=open", "--limit", "100", "--json", GH_PR if kind == "prs" else GH_ISSUE], timeout=45, env=core.gh_env())
     if r.returncode: raise RuntimeError(r.stderr.strip()[:200])
     return [{
         "key": f"{x['repository']['nameWithOwner']}#{x['number']}", "host": "github.com", "repo": x["repository"]["nameWithOwner"],
@@ -66,7 +66,7 @@ def graphql(host, query, timeout=45, **values):
     for k, v in {"query": query, **values}.items():
         if isinstance(v, list): cmd += [y for i in v for y in ("-f", f"{k}[]={i}")]
         elif v is not None: cmd += ["-f", f"{k}={v}"]
-    r = core.sh(cmd, timeout=timeout)
+    r = core.sh(cmd, timeout=timeout, env=core.gh_env())
     try: out = json.loads(r.stdout)
     except ValueError: raise RuntimeError((r.stderr or r.stdout).strip()[:200] or "empty answer")
     data = out.get("data") if isinstance(out, dict) else None
@@ -108,6 +108,8 @@ def checks(x):
     """Names of the failed checks right now."""
     names = []
     if x["host"] == "github.com":
+        wrong = accounts.github_problem()
+        if wrong: raise RuntimeError(wrong)
         after = None
         for _ in range(5):
             roll = (graphql(x["host"], GH_CHECKS, 12, id=x["node"], after=after)["node"] or {}).get("statusCheckRollup")
@@ -123,8 +125,10 @@ def checks(x):
 
 
 def refresh():
-    jobs = []
-    if core.CFG["github"]:
+    jobs, expected = [], core.CFG["account"]["github"].lower()
+    # gh falls back to another account when a login is missing, so ask GitHub who we are before and after.
+    wrong = accounts.github_problem() if core.CFG["github"] else None
+    if core.CFG["github"] and not wrong:
         jobs += [("prs", "github review", lambda: gh("prs", "review-requested", "review")), ("prs", "github author", lambda: gh("prs", "author", "mine")),
                  ("issues", "github assignee", lambda: gh("issues", "assignee", "assigned")), ("issues", "github author", lambda: gh("issues", "author", "mine"))]
     for h in core.CFG["gitlab_hosts"]:
@@ -142,9 +146,16 @@ def refresh():
         ids = list(fresh.pop("github.com", {}))
         more = [("github.com", "github status", lambda b=ids[i:i + 100]: gh_status(b)) for i in range(0, len(ids), 100)] + [(h, h + " status", lambda h=h: gl_status(h)) for h in fresh]
         found = list(pool.map(one, more))
+    if core.CFG["github"] and not wrong and expected:
+        wrong = accounts.github_problem()
+        if wrong:  # the login changed halfway: nothing fetched from GitHub can be trusted
+            results, found = [x for x in results if not x[1].startswith("github ")], [x for x in found if not x[1].startswith("github ")]
     with core.edit("forge.json", {}) as store:
         raw = store.setdefault("raw", {})
-        errors = {}
+        errors = {"GitHub account": wrong} if wrong else {}
+        if store.get("account", "") != expected:  # rows of the account this profile used before
+            for name in [n for n in raw if n.split("|")[1].startswith("github ")]: del raw[name]
+            store["account"] = expected
         for kind, name, rows, err in results:
             if err: errors[f"{name} {kind}"] = err  # keep the last good rows
             else: raw[f"{kind}|{name}"] = rows
@@ -154,7 +165,7 @@ def refresh():
             for node, st in (rows or {}).items(): status[host, node] = st
         for source, rows in raw.items():
             for x in rows if source.startswith("prs|") else []: x["status"] = status.get((x["host"], x.get("node")), UNKNOWN)
-        live = {f"{k}|{n}" for k, n, _ in jobs}
+        live = {f"{k}|{n}" for k, n, _ in jobs} | ({n for n in raw if n.split("|")[1].startswith("github ")} if wrong else set())  # keep the last good rows
         for gone in set(raw) - live: del raw[gone]
         for kind in ("prs", "issues"):
             merged = {}
@@ -181,7 +192,9 @@ def find(id):
 
 def comments(kind, x):
     if x["host"] == "github.com":
-        r = core.sh(["gh", "api", f"repos/{x['repo']}/issues/{x['number']}/comments?per_page=100"], timeout=30)
+        wrong = accounts.github_problem()
+        if wrong: raise SystemExit(wrong)
+        r = core.sh(["gh", "api", f"repos/{x['repo']}/issues/{x['number']}/comments?per_page=100"], timeout=30, env=core.gh_env())
         if r.returncode: raise SystemExit(r.stderr.strip())
         rows = [{"by": c["user"]["login"], "at": c["created_at"], "text": c["body"][:1500]} for c in json.loads(r.stdout)]
     else:

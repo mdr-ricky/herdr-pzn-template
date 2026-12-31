@@ -2,7 +2,7 @@
 import argparse, json, os, re, sys
 from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import core
+import accounts, core
 from tracker import EMPTY, get
 
 # Ignored entries that tools rebuild. CACHE counts anywhere in the path; OUTPUT only when that whole folder is ignored.
@@ -119,7 +119,8 @@ def merged_pr(repo, branch, head):
     if host and host[1] in core.CFG["gitlab_hosts"]:
         cmd, sha, num, mark = ["glab", "mr", "list", "--merged", "--source-branch=" + branch, "-P", "100", "-F", "json"], "sha", "iid", "MR !"
     else: cmd, sha, num, mark = ["gh", "pr", "list", "--state=merged", "--head=" + branch, "--limit=100", "--json", "number,headRefOid,state"], "headRefOid", "number", "PR #"
-    r = core.sh(cmd, timeout=30, cwd=repo)
+    if cmd[0] == "gh" and accounts.github_problem(): return None  # another account may see other PRs
+    r = core.sh(cmd, timeout=30, cwd=repo, env=core.gh_env())
     try: return next((f"{mark}{int(x[num])} was merged" for x in json.loads(r.stdout) if x[sha] == head and x["state"].lower() == "merged"), None) if r.returncode == 0 else None
     except (ValueError, KeyError, TypeError, AttributeError): return None
 

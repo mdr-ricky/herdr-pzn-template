@@ -16,7 +16,9 @@ WRAP = {"sudo": {"-u", "-g", "-h", "-p"}, "env": {"-u", "-C", "-S"}, "command": 
         "xargs": {"-I", "-n", "-P", "-L", "-d", "-a", "-E", "-s", "-J", "-R"}, "setsid": set(), "doas": {"-u"}, "rtk": set(), "watch": {"-n"},
         "npx": {"-p", "--package"}, "bunx": set(), "pnpx": set(), "dlx": set(), "mise": set(), "direnv": set(), "dotenv": {"-e"}, "op": set()}
 WORDS = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "}", "done", "fi", "esac"}
-DANGER = re.compile(r"""\bgit\b[^\n;|&]{0,60}?\b(?:push|send-email)\b|\b(?:gh|glab)\b[^\n;|&]{0,60}?\b(?:create|merge|comment|note|close|reopen|edit|update|delete|approve|review|upload|retry)\b
+OWN = {("cleanup.py", "remove"): "deletes a worker's worktree", ("worker.py", "relink"): "gives a session a worker's identity and its right to push",
+       ("profile.py", "add"): "adds a profile", ("profile.py", "set"): "changes a profile's accounts or space", ("profile.py", "remove"): "removes a profile", ("profile.py", "folder"): "changes a profile's repo folders", ("profile.py", "memory"): "copies memory between Claude folders"}
+DANGER = re.compile(r"""\bworker(?:\.py)?\b[^\n;|&]{0,60}?\brelink\b|\bprofile\.py\b[^\n;|&]{0,60}?\b(?:add|set|remove|folder|memory)\b|\bgit\b[^\n;|&]{0,60}?\b(?:push|send-email)\b|\b(?:gh|glab)\b[^\n;|&]{0,60}?\b(?:create|merge|comment|note|close|reopen|edit|update|delete|approve|review|upload|retry)\b
     |\b(?:gh|glab)\s+api\b[^\n;|&]*?(?:\s-X|--method|\s-[fF]\b|field|--input|\bmutation\b)|application\s+"?(?:Messages|Mail)\b
     |\b(?:npm|pnpm|yarn|bun|cargo)\b[^\n;|&]{0,30}?\bpublish\b|\b(?:docker|podman)\b[^\n;|&]{0,30}?\bpush\b|\bmattermost\b[^\n;|&]{0,40}?\b(?:send|reply|edit|react)\b""", re.X)
 READ = {"view", "list", "ls", "status", "diff", "checks", "watch", "download", "clone", "checkout", "search", "get", "trace", "lint", "show", "verify", "help", "log", "logs", "config", "field-list", "item-list", "develop-list"}
@@ -158,7 +160,9 @@ class Guard:
         elif name in SHELLS or name in ("source", "."): self.run_shell(name, args, piped, bodies, text)
         elif base in CODE and not (base == "bun" and args[:1] and args[0] in ("run", "publish", "x")):
             if "-m" in args and base == "python": return self.command(args[args.index("-m") + 1:])
-            if options(args)[1:2] == ["remove"] and os.path.basename(options(args)[0]) == "cleanup.py" and not {"-h", "--help"} & set(args): raise Ask("deletes a worker's worktree")
+            own = options(args) and OWN.get((os.path.basename(options(args)[0]), (options(args)[1:] or [""])[0]))
+            if own and not {"-h", "--help"} & set(args): raise Ask(own)
+            if options(args) and os.path.basename(options(args)[0]) == "worker.py" and any(x.startswith("--o") for x in args): raise Ask("starts a worker on a repo of another profile or identity")
             for i, x in enumerate(args):
                 if x in ("-c", "-e", "-p", "-r", "--eval", "--print", "eval") and args[i + 1:]: self.code(args[i + 1])
             if not options(args) or "-" in args: self.code("\n".join(bodies) + (text if piped else ""))
@@ -248,6 +252,7 @@ class Guard:
         if "--help" in args or "-h" in args or "--dry-run" in args or "-n" in args: return
         w = self.worker
         if not w: raise Ask("pushes to a git server")
+        if folder and re.match(r"https?://", git_out(folder, "remote", "get-url", "--push", "origin")): self.account()  # git may borrow gh's login
         branch, tree = w["branch"], os.path.realpath(w["worktree"])
         if odd or not folder or os.path.realpath(git_out(folder, "rev-parse", "--show-toplevel") or "/") != tree: raise Ask("pushes from outside this worker's worktree")
         flags = [x for x in args if x.startswith("-")]
@@ -262,7 +267,24 @@ class Guard:
         own = {branch, f"{branch}:{branch}", f"refs/heads/{branch}:refs/heads/{branch}", f"HEAD:{branch}", f"HEAD:refs/heads/{branch}"} | ({"HEAD"} if current == branch else set())
         if remote != "origin" or len(refs) != 1 or refs[0] not in own: raise Ask("pushes to something other than this worker's branch")
 
+    def account(self):
+        """The GitHub account gh would use right now, or None when this profile names none. gh takes another account when a login is missing, so GitHub is asked each time."""
+        import accounts, core
+        want, env = core.CFG["account"]["github"], core.gh_env()
+        if not want: return None
+        if re.search(r"\b(?:GH|GITHUB)_[A-Z_]*(?:TOKEN|CONFIG_DIR|HOST)\b", self.whole): raise Ask(f"chooses its own GitHub login instead of {want}")
+        if any(os.environ.get(k, "") != v for k, v in env.items()): raise Ask(f"this session does not use the profile's GitHub login ({want}); it was started before that was set")
+        wrong = accounts.github_problem()
+        if wrong: raise Ask(core.short(wrong, 400))
+        return want
+
     def forge(self, name, args):
+        words = options(args, {"-R", "--repo", "--hostname"})
+        who = self.account() if name == "gh" and words and words[0] not in ("help", "version", "completion", "config", "auth") and not {"--help", "-h", "--version"} & set(args) else None
+        try: self.forge_rules(name, args)
+        except Ask as e: raise Ask(f"{e} as {who}" if who else str(e))
+
+    def forge_rules(self, name, args):
         words = options(args, {"-R", "--repo", "--hostname", "-g", "--group"})
         if not words or {"--help", "-h", "--version"} & set(args): return
         group, verb = words[0], words[1] if words[1:] else ""

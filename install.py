@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Install, update, check, or remove the Rani template for Herdr. Python standard library only; needs no sudo and downloads nothing."""
-import argparse, datetime, hashlib, json, os, re, shlex, shutil, subprocess, sys
+import argparse, datetime, fcntl, hashlib, json, os, re, shlex, shutil, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Shipped Herdr mods copied at install time so their icons match. The originals are never touched.
@@ -41,19 +41,31 @@ def tree(src, dst):
     return out
 
 
-def plan(home, rani):
-    """Every managed file and its content."""
+def folders(rani):
+    """Rani's folder and those of the other profiles (scripts/profile.py), which get the same version."""
+    return [rani, *(p["root"] for p in load(os.path.join(rani, "profiles.json"), {"profiles": []})["profiles"] if p["root"] != rani and os.path.isdir(p["root"]))]
+
+
+def scripts(rani):
+    """The files of one Rani folder."""
     files = tree(os.path.join(HERE, "rani"), rani)
     for local in ("config.json", "worker-settings.json", "rani-settings.json"): files.pop(os.path.join(rani, local), None)
-    files = {p: b for p, b in files.items() if not p.startswith(os.path.join(rani, "data") + os.sep)}
-    files.update(tree(os.path.join(HERE, "herdr", "mods", "rani"), os.path.join(home, "mods", "rani")))
-    files[os.path.join(home, "mods", "rani", "local.js")] = f"// Written by install.py: Rani's folder on this computer.\nexport const ROOT = {json.dumps(rani, ensure_ascii=False)};\n".encode()
+    files = {p: b for p, b in files.items() if not p.startswith((os.path.join(rani, "data") + os.sep, os.path.join(rani, "gh") + os.sep)) and p != os.path.join(rani, "profiles.json")}
     script = lambda name: f"python3 -I {shlex.quote(os.path.join(rani, 'scripts', name))}"
     hook = lambda command, seconds, **match: [{**match, "hooks": [{"type": "command", "command": command, "timeout": seconds}]}]
     # Only exit code 2 blocks a call, so any failure to start the guard is turned into one.
     guard = hook(script("guard.py") + " || exit 2", 30, matcher="Bash|Monitor|PowerShell|mcp__.*")
     files[os.path.join(rani, "rani-settings.json")] = dump({"hooks": {"PreToolUse": guard}})
     files[os.path.join(rani, "worker-settings.json")] = dump({"hooks": {"PreToolUse": guard, "PermissionRequest": hook(script("izin.py"), 5)}})
+    return files
+
+
+def plan(home, rani):
+    """Every managed file and its content."""
+    files = {}
+    for root in folders(rani): files.update(scripts(root))
+    files.update(tree(os.path.join(HERE, "herdr", "mods", "rani"), os.path.join(home, "mods", "rani")))
+    files[os.path.join(home, "mods", "rani", "local.js")] = f"// Written by install.py: Rani's folder on this computer.\nexport const ROOT = {json.dumps(rani, ensure_ascii=False)};\n".encode()
     layout = read(os.path.join(HERE, "herdr", "layouts", "rani.json")).decode()
     for src, dst in SKIN.items():
         folder = os.path.join(home, "mods", src)
@@ -106,9 +118,16 @@ def doctor(home, state):
     gone = [f for f in known if not os.path.exists(f)]
     mine = [f for f in known if os.path.exists(f) and sha(read(f)) != known[f]]
     want = plan(home, rani)
-    old = [f for f, b in want.items() if known.get(f) != sha(b)]
+    # profile.py makes a new profile's files itself, so those are not on record until the next install.
+    others = [r for r in folders(rani) if r != rani]
+    old = [f for f, b in want.items() if known.get(f) != sha(b) and not (f.startswith(tuple(r + os.sep for r in others)) and f not in known and os.path.exists(f) and read(f) == b)]
     add(not gone, f"all files present ({len(known)})", f"{len(gone)} missing, e.g. {gone[0] if gone else ''}. Run python3 install.py")
     add(not old, "same as the version in this folder", "there is an update, or Herdr changed. Run python3 install.py")
+    for r in others:
+        late = [f for f, b in scripts(r).items() if not os.path.exists(f) or read(f) != b]
+        add(not late, f"profile folder {r} has this version", f"{len(late)} file{'' if len(late) == 1 else 's'} differ, e.g. {os.path.relpath(late[0], r) if late else ''}. Run python3 install.py")
+    for p in load(os.path.join(rani, "profiles.json"), {"profiles": []})["profiles"]:
+        if not os.path.isdir(p["root"]): add(False, f"folder of profile {p['name']}", f"{p['root']} is gone. Put it back, or remove the entry from {rani}/profiles.json")
     if mine: print(f"-     {len(mine)} file{'' if len(mine) == 1 else 's'} edited by you; the next install backs up your version first: " + ", ".join(os.path.relpath(f, rani if f.startswith(rani + os.sep) else home) for f in mine[:5]))
     try: cfg = {**json.loads(want[os.path.join(rani, "config.example.json")]), **load(os.path.join(rani, "config.json"), {})}
     except ValueError as e: add(False, "config.json is readable", f"fix the JSON: {e}"); return False
@@ -125,7 +144,16 @@ def doctor(home, state):
         try: errors = json.loads(r.stdout).get("errors")
         except ValueError: add(False, "Herdr is running", "open the Herdr app")
         else: add(not errors, "Herdr has no errors", str(errors)[:300] + ". Try: herdr-app do app.restart")
-    if cfg["github"]: add(run("gh", "auth", "status", "--hostname", "github.com").returncode == 0, "GitHub login", "gh auth login")
+    accounts = [r for r in folders(rani) if os.path.exists(os.path.join(r, "config.json")) and any(load(os.path.join(r, "config.json"), {}).get("account", {}).values())]
+    if others or accounts:
+        r = run(sys.executable, "-I", os.path.join(rani, "scripts", "profile.py"), "check", "--json")
+        try: rows = json.loads(r.stdout)
+        except ValueError: add(False, "profiles", (r.stderr or r.stdout).strip()[-300:]); rows = {}
+        for id, lines in rows.items():
+            for x in lines:
+                if x["state"] == "note": print(f"-     {id}: {x['text']}")
+                else: add(x["state"] == "ok", f"{id}: {x['text']}", x["fix"])
+    if cfg["github"] and not cfg["account"]["github"]: add(run("gh", "auth", "status", "--hostname", "github.com").returncode == 0, "GitHub login", "gh auth login")
     for host in cfg["gitlab_hosts"]: add(run("glab", "auth", "status", "--hostname", host).returncode == 0, f"{host} login", f"glab auth login --hostname {host}")
     for name, a in cfg["adapters"].items():
         if a.get("enabled"): r = run(sys.executable, "-I", os.path.join(rani, "scripts", "adapter.py"), "check", name); add(r.returncode == 0, f"adapter {name}", (r.stdout + r.stderr).strip()[:300])
@@ -179,6 +207,9 @@ def main():
     if a.uninstall and not state: raise SystemExit("Not installed.")
     if not a.uninstall and not os.path.isdir(os.path.join(home, "mods")): raise SystemExit(f"{home}/mods does not exist yet. Open the Herdr app once first.")
     known, want = state.get("files", {}), {} if a.uninstall else plan(home, rani)
+    # A profile added after the last install is not on record yet; its unchanged files are ours too.
+    for f, b in (x for r in folders(rani) if r != rani for x in scripts(r).items()):
+        if f not in known and os.path.exists(f) and read(f) == b: known[f] = sha(b)
 
     backup = os.path.join(home, "backups", "rani-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S"))
     write = [f for f, b in want.items() if not os.path.exists(f) or read(f) != b]
@@ -195,22 +226,24 @@ def main():
     if a.uninstall:
         app = find("herdr-app")
         if app and home == full("~/.config/herdr-app"): subprocess.run([app, "do", "layout.switch", '{"name":"main"}'], capture_output=True)
-        job = os.path.join(rani, "scripts", "notify.py")
-        if os.path.exists(job): subprocess.run([sys.executable, "-I", job, "disable"])  # its launchd job points at files removed below
+        for job in (os.path.join(r, "scripts", "notify.py") for r in folders(rani)):
+            if os.path.exists(job): subprocess.run([sys.executable, "-I", job, "disable"])  # its launchd job points at files removed below
     for f in write: save(f, want[f])
     if a.uninstall:  # Herdr's own editor hints in our mod folders
         gone += [f for f in (os.path.join(home, "mods", m, x) for m in ("rani", *SKIN.values()) for x in EDITOR) if os.path.exists(f)]
     for f in gone:
         os.remove(f); d = os.path.dirname(f)
-        while d not in (home, rani) and os.path.isdir(d) and not os.listdir(d): os.rmdir(d); d = os.path.dirname(d)
+        while d not in (home, *folders(rani)) and os.path.isdir(d) and not os.listdir(d): os.rmdir(d); d = os.path.dirname(d)
     if keep: print("Backup of the old files:", backup)
 
     if a.uninstall:
         statusline(rani, state, False)
         os.remove(record)
-        print(f"Removed. Rani's data and config are still in {rani}."); return
+        print(f"Removed. Rani's data and config are still in {', '.join(folders(rani))}."); return
 
     path = os.path.join(rani, "config.json")
+    os.makedirs(os.path.join(rani, "data"), exist_ok=True)
+    held = open(os.path.join(rani, "data", ".config.json.lock"), "w"); fcntl.flock(held, fcntl.LOCK_EX)  # the scripts' own lock: a coordinator may be running
     cfg = load(path, None)
     if cfg is None:
         cfg = json.loads(want[os.path.join(rani, "config.example.json")])
@@ -221,8 +254,7 @@ def main():
     if a.max_workers: cfg["max_workers"] = a.max_workers
     if a.github is not None: cfg["github"] = a.github
     if a.gitlab_host: cfg["gitlab_hosts"] = a.gitlab_host
-    save(path, dump(cfg))
-    os.makedirs(os.path.join(rani, "data"), exist_ok=True)
+    save(path, dump(cfg)); held.close()
     state.update(rani_home=rani, files={f: sha(b) for f, b in want.items()})
     if a.statusline: statusline(rani, state, True)
     save(record, dump(state))

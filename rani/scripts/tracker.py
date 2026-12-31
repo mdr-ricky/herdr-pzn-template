@@ -16,8 +16,10 @@ def get(store, id):
 def transcript(w):
     if w.get("agent", "claude") != "claude": return w.get("transcript") if os.path.isfile(w.get("transcript") or "") else None
     session = w.get("session") or "-"
-    hits = glob.glob(os.path.expanduser(f"~/.claude/projects/*/{session}.jsonl"))
-    return hits[0] if hits else None
+    # A profile can move to its own Claude folder; older transcripts stay where they were written.
+    for folder in dict.fromkeys([w.get("claude_dir"), core.claude_dir(), os.path.expanduser("~/.claude")]):
+        hits = glob.glob(os.path.join(glob.escape(folder), "projects", "*", session + ".jsonl")) if folder else []
+        if hits: return hits[0]
 
 
 def talk(file, limit=8):
