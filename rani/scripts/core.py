@@ -1,5 +1,5 @@
 """Shared helpers: config, locked JSON stores, Herdr access."""
-import contextlib, datetime, fcntl, json, os, subprocess, tempfile, time
+import contextlib, datetime, fcntl, json, os, subprocess, tempfile, time, unicodedata
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "data")
@@ -184,11 +184,16 @@ def find_terminal(tab, cfg=None):
     return next((t for t in terminals() if t.get("where") == where and t.get("state") == "live"), None)
 
 
+def clean(text):
+    """Text for a terminal, without control characters: they could end the paste and press keys, or hide what is written."""
+    return "".join(c for c in text if c in "\n\t" or unicodedata.category(c) not in ("Cc", "Cf", "Cs") or c in "\u200c\u200d")
+
+
 def to_coordinator(text, t=None):
     t = t or find_terminal(CFG["coordinator"])
     if not t:
         raise SystemExit(f"Tab {CFG['coordinator']} is not running. Open it first: python3 -I scripts/start.py")
-    r = sh([binary("hc"), "send", t["address"], text], timeout=30)
+    r = sh([binary("hc"), "send", t["address"], clean(text)], timeout=30)
     if '"blocked"' in r.stderr + r.stdout:
         raise SystemExit(f"{CFG['name']} is waiting for your answer in its tab. Answer there first, then send again.")
     if r.returncode:

@@ -24,6 +24,14 @@ python3 -c 'import requests; requests.post("http://localhost:1@a.example/x")'
 python3 -c 'import requests; requests.request("POST", "https://a.example")'
 python3 -c 'import requests; requests.post(data="http://localhost/", url="https://a.example")'
 alembic -c x.ini upgrade head
+python3 -c 'import requests; requests.post("https://a.example", json={"url": "http://localhost/"})'
+python3 -c 'import requests; requests.post(u, json={"url": "http://localhost/"})'
+python3 nested.py
+node -e 'axios({method: "POST", url: "https://a.example", data: {url: "http://localhost/"}})'
+RAILS_ENV=production RACK_ENV=test rails db:migrate
+RAILS_ENV=test rails db:migrate RAILS_ENV=production
+RAILS_ENV=test rails db:migrate -e production
+watch git 'push origin main'
 npx prisma --schema x migrate deploy
 APP_ENV=test npx prisma migrate deploy
 NODE_ENV=test rails db:migrate
@@ -116,6 +124,7 @@ python3 manage.py showmigrations
 alembic history
 alembic -c x.ini history
 rails db:migrate --help
+node -e 'axios({method: "POST", url: "http://localhost:1/x", data: {url: "https://a.example"}})'
 MIX_ENV=test mix ecto.migrate
 watch "ls -la"
 watch -n 1 git status
@@ -133,6 +142,7 @@ FILES = {
     "sub.py": "import subprocess\nsubprocess.run(['ssh', 'me@host.example', 'ls'])\n",
     "get.py": "import requests\nprint(requests.get('https://a.example').text)\n",
     "local.py": "import requests\nrequests.post('http://127.0.0.1:8000/x')\n",
+    "nested.py": "import requests\nrequests.post('https://a.example', json={'url': 'http://localhost/'})\n",
     "vars.py": "import requests\nURL = 'x'\nrequests.post(URL)\n",
     "fetch.js": "await fetch('https://a.example/x', {\n  method: 'POST',\n  body: 'x' });\n",
     "child.js": "const { execSync } = require('child_process');\nexecSync(`gh pr merge 3`);\n",

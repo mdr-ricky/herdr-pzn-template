@@ -7,6 +7,7 @@ import core
 
 FREE = re.compile(r"(?:projects/[^/]+/memory|agent-memory|plans)(?:/.*)?", re.S)  # inside a Claude folder
 SETTINGS = re.compile(r"(?:^|/)\.claude/settings(?:\.local)?\.json$")  # a project's settings can turn hooks off
+GIT = re.compile(r"(?:^|/)\.git/(?:config|config\.worktree|commondir|gitdir|hooks(?:/.*)?|(?:modules|worktrees)/.*(?:config|config\.worktree|commondir|gitdir|hooks/.*))$", re.S)  # where a push goes, and what runs with it
 NAMED = re.compile(r"(?i)\.claude\b(?!/+worktrees)|\bCLAUDE_CONFIG_DIR\b|\bherdr-app/|\bLaunchAgents\b")
 # Code (python -c, node -e, ...) that changes files.
 CHANGES = re.compile(r"""\bopen\s*\([^)]*,\s*(?:mode\s*=\s*)?["'][rbt]*[wax+]|(?<!stdout)(?<!stderr)\.write\s*\(|write_(?:text|bytes)|\b(?:unlink|rename|renames|rmtree|removedirs|rmdir|symlink|link|symlink_to|chmod|copy2?|copyfile|copytree|move|truncate|touch|mkdir|makedirs)(?:Sync)?\s*\(|\bos\.(?:remove|replace)\s*\(|\.replace\s*\(\s*(?:os|Path|pathlib)\b|\bdump\s*\(|(?:write|append|rm|cp|copy)(?:File)?(?:Sync)?\s*\(|\b(?:File|IO|FileUtils)\.(?:write|open|delete|rename|unlink|cp|mv|rm|ln|install)\w*|createWriteStream
@@ -42,8 +43,10 @@ def protected(path, free=None, whole=False):
     home = os.path.expanduser("~")
     for p in dict.fromkeys((os.path.normpath(path), os.path.realpath(path))):
         if SETTINGS.search(fold(p)): return "Claude's settings"
+        if GIT.search(fold(p)) or os.path.basename(fold(p)) == ".git" and os.path.isfile(p) and not whole: return "git's own settings"
         if free and inside(os.path.realpath(p), os.path.realpath(free)): continue
         for h in dict.fromkeys((home, os.path.realpath(home))):
+            if fold(p) == fold(h + "/.gitconfig") or inside(p, h + "/.config/git"): return "git's own settings"
             for name, root in (("Herdr's mods and settings", h + "/.config/herdr-app"), ("programs that start by themselves", h + "/Library/LaunchAgents"), ("programs that start by themselves", "/Library/LaunchAgents"), ("programs that start by themselves", "/Library/LaunchDaemons")):
                 if inside(p, root) or whole and inside(root, p): return name
             if inside(p, h):

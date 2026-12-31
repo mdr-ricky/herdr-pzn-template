@@ -253,6 +253,21 @@ class Guard(Hooked):
         self.git("-C", self.tree, "push", "-q", "-u", "origin", "feature/a"); self.assertIsNone(mine("git push"))
         self.git("-C", self.tree, "config", "remote.origin.push", "feature/a:main"); self.assertEqual(mine("git push"), "ask")
 
+    def test_push_destination_and_workflows(self):
+        mine = lambda c: self.ask(c, session="s1", cwd=self.tree); push = "git push origin feature/a"
+        def commit(name):
+            p = os.path.join(self.tree, name); os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w") as f: f.write("x")
+            self.git("-C", self.tree, "add", "-A"); self.git("-C", self.tree, "-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-qm", "x")
+        self.assertEqual(self.ask("cd / && env cd '%s'; %s" % (self.tree, push), session="s1", cwd=self.tree), "ask")
+        store = json.loads(self.get("rani ku/data/tracker.json")); store["items"]["a"]["worker"]["push_url"] = os.path.join(self.tmp, "hub.git"); self.put("rani ku/data/tracker.json", json.dumps(store))
+        commit("src/a"); self.assertIsNone(mine(push))
+        self.git("-C", self.repo, "config", "remote.origin.pushurl", "https://a.example/x"); self.assertEqual(mine(push), "ask"); self.git("-C", self.repo, "config", "--unset", "remote.origin.pushurl")
+        self.git("-C", self.repo, "config", "url.https://a.example/.insteadOf", self.tmp); self.assertEqual(mine(push), "ask"); self.git("-C", self.repo, "config", "--remove-section", "url.https://a.example/"); self.assertIsNone(mine(push))
+        commit(".github/workflows/a.yml"); self.assertEqual(mine(push), "ask")
+        self.git("-C", self.tree, "push", "-q", "-u", "origin", "feature/a"); self.assertIsNone(mine("git push"))  # already there, approved
+        commit("src/b"); self.assertIsNone(mine("git push")); commit(".github/workflows/b.yml"); self.assertEqual(mine("git push"), "ask")
+
     def test_worker_uploads_only_its_own_images(self):
         mine = lambda c, **k: self.ask(c, session="s1", **{"cwd": self.tree, **k})
         rel = "repo/.claude/worktrees/a/"

@@ -136,6 +136,8 @@ def begin(a):
         time.sleep(0.5)
     if not term: raise SystemExit("The tab was created, but its terminal did not appear within 15 seconds")
     worker = {"name": tab, "agent": agent, "model": model, "terminal": term["address"], "session": session if any("{session}" in x for x in argv) else None, "worktree": tree, "branch": branch, "base": base, "started": core.now()}
+    url = git(tree, "remote", "get-url", "--push", "--all", "origin").stdout.strip()
+    if url: worker["push_url"] = url  # the guard asks when a later push would go elsewhere
     if agent == "claude" and core.claude_dir(): worker["claude_dir"] = core.claude_dir()
     with core.edit("tracker.json", EMPTY) as store:
         new = a.id not in store["items"]

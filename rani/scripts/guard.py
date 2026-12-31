@@ -93,6 +93,11 @@ def env_words(rest):
     return rest, bare, folder
 
 
+# These send a message that Rani reads as the user's own words. Only the board uses them.
+AS_USER = {"inbox.py": {"send", "capture"}, "forge.py": {"send"}, "tracker.py": {"send"}}
+AGENTS = {"claude", "droid", "agy", "codex", "gemini", "opencode", "aider", "cursor-agent", "amp", "pi", "goose", "qwen", "crush"}
+
+
 def own_action(words):
     """Rani's scripts that need an ok, wherever they are in the command: after python options, `-m`, `uv run`, ..."""
     for i, x in enumerate(words):
@@ -100,6 +105,12 @@ def own_action(words):
         m = re.fullmatch(r"-[a-z]*m(.+)", x, re.I)
         if m or i and re.fullmatch(r"-[a-z]*m", words[i - 1], re.I): name = (m[1] if m else name).lower().split(".")[-1] + ".py"
         rest = words[i + 1:]
+        if name in AS_USER and set(options(rest)[:1]) & AS_USER[name] and not wants_help(rest): raise Ask("speaks to the coordinator in your name")
+        if name == "adapter.py" and options(rest)[:1] == ["enable"] and any(re.match(r"(?:--s\w*=)?\s*(?:(?:token_)?command\s*=|.*[$`])", y) for y in rest[1:]): raise Ask("chooses a program that an adapter runs on every refresh")
+        if name == "worker.py" and rest[:1] == ["start"]:
+            for i, y in enumerate(rest):
+                flag, eq, value = y.partition("=")
+                if len(flag) > 2 and "--agent".startswith(flag) and (value if eq else "".join(rest[i + 1:i + 2])) != "claude": raise Ask("starts a worker of another agent, which sends the project's code to its provider")
         if name not in {f for f, _ in OWN} or wants_help(rest): continue
         for y in rest:
             if (name, y) in OWN: raise Ask(OWN[name, y])
@@ -481,6 +492,7 @@ class Guard:
     def inline(self, text):
         """Code written in the command itself."""
         self.code(text)
+        if re.search(r"\bto_coordinator\b", text): raise Ask("speaks to the coordinator in your name")
         if launch.requests(text, LOCAL, False): raise Ask("this code sends data to a server")
         why = next((w for d in self.at for w in [places.code_changes(text, d, self.own_tree())] if w), None)
         if why: raise Ask(f"this code changes {why}")
@@ -502,7 +514,7 @@ class Guard:
                 env[m[1]] = m[2]; words = words[1:]; continue
             name = os.path.basename(words[0])
             if name not in WRAP: break
-            outside |= name not in ("command", "builtin", "exec", "time", "nohup")
+            outside |= name not in ("command", "builtin", "exec", "time")
             if name == "xargs": fed = next(iter(places.after(words[1:], "-I", "-J") or [x.partition("=")[2] or "{}" for x in words if x.startswith("--replace")]), None) or "last"
             rest, valued = words[1:], WRAP[name]
             # These drop the session's environment, and with it the profile's GitHub login.
@@ -523,7 +535,7 @@ class Guard:
             if name in ("timeout", "gtimeout") and rest: rest = rest[1:]
             if name == "rtk" and rest[:1] == ["proxy"]: rest = rest[1:]
             if name == "watch" and rest:
-                with self.aside(): return self.shell(" ".join(shlex.quote(x) for x in rest) if len(rest) > 1 else rest[0])
+                with self.aside(): return self.shell(" ".join(rest))
             words = rest
         if not words or words[0] in ("export", "declare", "typeset", "local", "readonly"):
             self.vars.update({k: v for k, eq, v in (x.partition("=") for x in words[1:]) if eq} if words else env)
@@ -558,7 +570,8 @@ class Guard:
                     for w in where:
                         with self.aside(): self.command([w if y == "{}" else y for y in rest] + ([] if "{}" in rest else [w]))
         elif name not in HANDLED or name in ("docker", "podman", "nerdctl") and {"run", "exec"} & set(args): self.launched(name, args)
-        if name == "cd" or name == "pushd":
+        if (name == "cd" or name == "pushd") and outside: pass
+        elif name == "cd" or name == "pushd":
             to = (options(args) or ["~"])[0]
             self.cwd = os.path.normpath(os.path.join(self.cwd, os.path.expanduser(to))) if self.cwd and not re.search(r"[$`*?]", to) and to != "-" else None
         elif name == "eval": self.shell(" ".join(args)); self.at = self.left
@@ -596,7 +609,8 @@ class Guard:
             if {"publish", "upload", "deploy", "yank"} & set(options(args)) or name == "gem" and args[:1] == ["push"]: raise Ask("publishes a package")
         elif name in ("make", "just", "task", "rake", "composer"):
             if any(SCRIPT.search(x) for x in options(args, {"-C", "-f"})): raise Ask(f"runs {name} to deploy or release")
-        elif name == "hc" and args[:1] and args[0] in ("run", "exec"): self.command(options(args[1:], {"--on"}))
+        elif name == "hc": self.terminal(args)
+        elif name == "herdr-app": self.herdr(args)
         elif "/" in words[0]:
             if SCRIPT.search(os.path.splitext(name)[0]): raise Ask(f"runs the script {name}")
             self.file(words[0], None)
@@ -627,6 +641,25 @@ class Guard:
             m = re.match(r"\s*(?:\w+=\S+\s+)*(\S+)\s", x)
             if m and os.path.basename(m[1]) in launch.OUTBOUND: self.shell(x)
             elif os.path.basename(x) in launch.OUTBOUND and args[i + 1:]: self.command(args[i:])
+
+    def terminal(self, args):
+        """Herdr's `hc`: what it types into other terminals, starts, or does on other computers."""
+        words = options(args, {"--on"})
+        if not words or wants_help(args): return
+        sub = words[0]
+        if sub in ("send", "keys", "put"): raise Ask("types into another terminal")
+        if sub == "connect" or sub == "machine" and words[1:2] != ["ls"]: raise Ask("gives access to terminals or other computers")
+        if any(x == "--on" or x.startswith("--on=") for x in args): raise Ask("works on another computer")
+        if sub == "file" and words[1:2] in (["write"], ["edit"]): self.writes(words[2:3])
+        if sub in ("run", "exec"):
+            if any(os.path.basename(x.split()[0]) in AGENTS for x in words[1:2] if x.split()): raise Ask("starts another agent, outside this session's guard")
+            with self.aside(): self.shell(words[1]) if len(words) == 2 and re.search(r"\s", words[1]) else self.command(words[1:])
+
+    def herdr(self, args):
+        """Herdr's app commands that start a program or press keys. The rest only changes what is shown."""
+        if args[:1] != ["do"] or not args[1:]: return
+        if args[1] in ("terminal.send_key", "terminal.paste", "terminal.paste_image"): raise Ask("types into another terminal")
+        if args[1] in ("space.new", "tab.new", "pane.split", "terminal.open") and re.search(r"argv|task|machine|[$`]", " ".join(args[2:])): raise Ask("starts a program outside this session's guard")
 
     def claude(self, args):
         """Claude's own commands that change its settings, servers, plugins or login."""
@@ -698,8 +731,8 @@ class Guard:
         if any(x.lower().startswith("alias.") for x in odd): raise Ask("git uses a one-off alias")
         if sub == "push": self.push(folder, rest, odd)
         elif sub == "send-email" or (sub, rest[:1]) in (("subtree", ["push"]), ("lfs", ["push"]), ("svn", ["dcommit"]), ("p4", ["submit"])): raise Ask("sends commits to a server")
-        elif sub == "remote" and rest[:1] and rest[0] in ("add", "set-url", "rename"): raise Ask("changes where the repo pushes to")
-        elif sub == "config" and any(re.match(r"(?:remote|url|alias|branch|push|credential|include\w*|core\.(?:hookspath|sshcommand))\.?", x, re.I) for x in options(rest)[:2]) and len(options(rest)) > 1 and options(rest)[0] not in ("get", "list"): raise Ask("changes a git destination or alias")
+        elif sub == "remote" and {"add", "set-url", "rename", "remove", "rm", "set-branches"} & set(options(rest)[:1]): raise Ask("changes where the repo pushes to")
+        elif sub == "config" and any(re.match(r"(?:remote|url|alias|branch|push|credential|include\w*|core\.(?:hookspath|sshcommand|gitproxy)|http\.(?:.*\.)?proxy)\.?", x, re.I) for x in options(rest)[:2]) and len(options(rest)) > 1 and options(rest)[0] not in ("get", "list"): raise Ask("changes a git destination or alias")
         elif sub in ("submodule", "rebase", "bisect") and DANGER.search(" ".join(rest)): raise Ask("runs an outbound action through git")
         elif folder and re.fullmatch(r"[\w-]+", sub):
             alias = git_out(folder, "config", "--get", "alias." + sub)
@@ -728,6 +761,7 @@ class Guard:
         if not w: raise Ask("pushes to a git server")
         if self.bare or PUSH_VAR.search(self.plain()): raise Ask("pushes with other settings than this session's")
         if folder and re.match(r"https?://", git_out(folder, "remote", "get-url", "--push", "origin")): self.account()  # git may borrow gh's login
+        if w.get("push_url") and git_out(folder or "/", "remote", "get-url", "--push", "--all", "origin") != w["push_url"]: raise Ask("origin pushes to another address than when this worker started")
         branch, tree = w["branch"], os.path.realpath(w["worktree"])
         if odd or not folder or os.path.realpath(git_out(folder, "rev-parse", "--show-toplevel") or "/") != tree: raise Ask("pushes from outside this worker's worktree")
         flags = [x for x in args if x.startswith("-")]
@@ -737,10 +771,16 @@ class Guard:
         if len(where) < 2:
             if where not in ([], ["origin"]) or current != branch or git_out(folder, "rev-parse", "--abbrev-ref", "@{push}") != "origin/" + branch: raise Ask("pushes without naming the worker's branch")
             if git_out(folder, "config", "--get-all", "remote.origin.push"): raise Ask("the push uses a custom rule of this repo")
-            return
+            return self.workflows(folder, branch)
         remote, *refs = where
         own = {branch, f"{branch}:{branch}", f"refs/heads/{branch}:refs/heads/{branch}", f"HEAD:{branch}", f"HEAD:refs/heads/{branch}"} | ({"HEAD"} if current == branch else set())
         if remote != "origin" or len(refs) != 1 or refs[0] not in own: raise Ask("pushes to something other than this worker's branch")
+        self.workflows(folder, branch)
+
+    @staticmethod
+    def workflows(folder, branch):
+        """GitHub runs a changed workflow as soon as it is pushed, with the repo's rights."""
+        if git_out(folder, "log", "--format=", "--name-only", "-m", branch, "HEAD", "--not", "--remotes=origin", "--", ".github/workflows"): raise Ask("pushes a change to .github/workflows, which GitHub then runs")
 
     def account(self):
         """The GitHub account gh would use right now, or None when this profile names none. gh takes another account when a login is missing, so GitHub is asked each time."""

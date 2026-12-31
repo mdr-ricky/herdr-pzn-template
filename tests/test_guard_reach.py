@@ -74,6 +74,7 @@ fd -j 4 x ~/.claude -x rm
 7z a -sdel /tmp/x.7z ~/.claude/settings.json
 cd ~/.claude; uv run cd /tmp; echo x > settings.json
 cd ~/.claude; env cd /tmp; echo x > settings.json
+cd ~/.claude; nohup cd /tmp; echo x > settings.json
 cd ~/.claude; sometool "sh -c 'cd /tmp'"; echo x > settings.json
 cd ~/.claude; python3 -c 'import os; os.system("cd /tmp")'; echo x > settings.json
 cd ~/.claude; cd /nowhere && eval "ls; ls"; echo x > settings.json

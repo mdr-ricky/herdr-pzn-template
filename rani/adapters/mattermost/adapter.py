@@ -1,11 +1,24 @@
 """Mattermost through the mattermost-agent CLI. Read-only; that CLI keeps the login and token, not this file."""
-import json, re, shlex
+import json, os, re, shlex, shutil
 
 MAX_READS = 6  # each call can start a headless browser
 
 
+def program(cfg):
+    """The CLI: one program, without arguments."""
+    command = cfg["command"].strip()
+    words = [command] if os.path.isfile(command) else shlex.split(command)
+    found = shutil.which(os.path.expanduser(words[0])) if len(words) == 1 else None
+    if not found: raise ValueError("command must be one program that exists, without arguments, e.g. /usr/local/bin/mattermost")
+    return found
+
+
+def validate(cfg):
+    if cfg["command"] != "mattermost": program(cfg)  # the usual name may be installed later; `check` tells
+
+
 def call(core, cfg, *args):
-    r = core.sh([*shlex.split(cfg["command"]), "--json", *args], timeout=75)
+    r = core.sh([program(cfg), "--json", *args], timeout=75)
     try: return json.loads(r.stdout)
     except ValueError: raise RuntimeError(f"mattermost {args[0]}: " + core.short(r.stderr or r.stdout or "no answer", 160))
 

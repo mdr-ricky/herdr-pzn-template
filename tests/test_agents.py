@@ -34,6 +34,11 @@ class Agents(Base):
         self.assertIn("SendMessage", t["task"]); self.assertIn("cek {repo}", t["task"]); self.assertIn("git push -u origin feature/a", t["task"]); self.assertNotIn("{boss}", t["task"])
         self.rani_py("tracker", "progress", "a", "x", "--report", "beres"); self.assertFalse(os.path.exists(os.path.join(self.tmp, "sent.txt")))
 
+    def test_push_address_is_kept(self):
+        self.start("a"); self.assertNotIn("push_url", self.item("a")["worker"])
+        subprocess.run(["git", "-C", self.repo, "remote", "add", "origin", "https://git.example/x.git"], check=True, env=self.env)
+        self.start("b"); self.assertEqual(self.item("b")["worker"]["push_url"], "https://git.example/x.git")
+
     def test_base_is_not_an_option(self):
         self.assertIn("must be a branch name", self.start("a", "--base=--upload-pack=touch x", ok=False)); self.assertFalse(os.path.exists(os.path.join(self.repo, ".claude")))
 
