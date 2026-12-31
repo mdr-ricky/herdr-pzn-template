@@ -220,6 +220,7 @@ class Two(Profiles):
         self.in_(self.work, "worker", "relink", "x"); now = self.data(self.work, "tracker")["items"]["x"]["worker"]
         self.assertEqual((now["session"], now["past"]), (new, [w["session"]])); self.assertEqual(json.loads(self.get("sent.json")), [[w["terminal"], "/rename w-x"]])
         self.assertIsNotNone(self.guard(self.work, "git push -u origin feature/x", w["session"], w["worktree"])); self.assertIsNone(self.guard(self.work, "git push -u origin feature/x", new, w["worktree"]))
+        r = subprocess.run([sys.executable, "-I", self.work + "/scripts/guard.py", "--deny", "x"], capture_output=True, text=True, env=self.env, input=json.dumps({"tool_name": "Execute", "cwd": self.work, "tool_input": {"command": "python3 -I scripts/worker.py relink x"}})); self.assertIn('"deny"', r.stdout)
         self.assertIn("already linked", self.in_(self.work, "worker", "relink", "x"))
         day = __import__("datetime").date.today().isoformat(); u = lambda sid, start, cost: self.put(self.work + f"/data/usage/{day}_{sid}.json", json.dumps({"session": sid, "day": day, "at": day, "start": start, "cost": cost}))
         u(w["session"], 0, 4); u(new, 4, 5); self.in_(self.work, "snapshot"); self.assertEqual(self.data(self.work, "snapshot")["items"][0]["usage"]["cost"], 5)

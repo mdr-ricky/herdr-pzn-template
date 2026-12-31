@@ -122,9 +122,47 @@ python3 -I ~/rani/scripts/name.py set "Siti"
 
 The tab, the running session, buttons, and messages follow the new name; the conversation stays. Stop running workers first, because they know the old name. The `rani` folder and the `rani.*` commands don't change.
 
+## Profiles
+
+Optional. Keep two kinds of work apart, for example Personal and Work: each profile has its own Herdr space, Rani, Inbox, Kanban, PRs and issues, repo folders, GitHub account, git identity and Claude account. Both can run at the same time. With one profile nothing changes.
+
+```bash
+cd ~/rani
+python3 -I scripts/profile.py add work --name Work --first-name Personal --space acme.example \
+  --github octo-work --claude-email you@acme.example --git-name "Your Name" --git-email you@acme.example
+python3 -I scripts/profile.py check           # what is ready and what is missing, per profile
+python3 -I scripts/profile.py folder add ~/code/acme --profile work
+python3 -I scripts/profile.py switch work
+```
+
+| Command | What it does |
+|---|---|
+| `list`, `check [id]` | Show the profiles; check logins, git identity, folders, and space |
+| `add <id>`, `remove <id>` | `add` makes a folder next to the first one (`~/rani-work`). `remove` keeps the data and config |
+| `set [id] ...` | Change the name, space (also renamed in Herdr), or accounts |
+| `folder add\|remove <path>` | Repo folders. A profile without any works too |
+| `switch <id>` | Show its space and start its Rani if needed. Workers in the other profile keep running |
+| `memory <id>` | Copy Rani's memory from `~/.claude` to the profile's own Claude folder. Never overwrites |
+
+The Board shows the profile of the space on screen, with buttons to switch and a count of what waits in the others. The palette has **Switch profile**. Notifications name the profile and are turned on per profile. The worker limit and laptop mode count for all profiles together.
+
+**GitHub.** Each profile names its login in its own gh folder (`GH_CONFIG_DIR`); the token stays in the system's keyring, and `gh auth switch` is never used. If a login is missing, gh quietly uses another account, so Rani asks GitHub who it is before and after every fetch, before starting a worker, and before every `gh` command an agent runs. On a mismatch you get an error, not the other account's data. Two accounts on the same GitLab host are not supported.
+
+**Claude.** A new profile gets its own Claude folder, `~/.claude-accounts/<id>`. Log in there once: `CLAUDE_CONFIG_DIR=~/.claude-accounts/work claude auth login`. A `/login` elsewhere then can't change it, and nothing starts under the wrong account. To give the first profile its own folder too: `profile.py set personal --claude-dir own --claude-email you@example.com`.
+
+| Shared with `~/.claude` (links) | Not shared |
+|---|---|
+| settings, global `CLAUDE.md`, skills, agents, commands, plugins, output styles, themes, key bindings | login, history and transcripts, memory, folder trust, and MCP servers added with `--scope user` |
+
+**Git.** Agents commit with the profile's name and email, even if the repo has its own. SSH keys are still chosen by the host in the remote's URL. If a repo looks like it belongs to another profile, `worker.py start` stops and says why.
+
+**After a `/login` in a running session** Claude Code can continue it as a copy, with a new id and no name. The guard then no longer knows the worker and asks before its pushes. Run `worker.py relink <item>` (always asks you) or, for Rani, `name.py restore`.
+
+If you use the `profiles` mod for Herdr, Rani's space is put in the profile with the same name there. `check` also tells you when the `claude-accounts` mod would use another account in that space.
+
 ## Settings
 
-`~/rani/config.json`:
+`~/rani/config.json`, one per profile:
 
 | Key | Meaning |
 |---|---|
@@ -133,6 +171,7 @@ The tab, the running session, buttons, and messages follow the new name; the con
 | `agent`, `agents` | Default worker agent, and each agent's command |
 | `repo_roots` | Folders where Rani looks for repos |
 | `github`, `gitlab_hosts` | Where PRs and issues come from |
+| `account` | The accounts this profile must use; change them with `profile.py set` |
 | `boss`, `coordinator`, `space` | Your name, so Rani and the workers can use it (`Partner` = not given), the coordinator's name (change it with `name.py`), the space's name |
 | `local_mcp` | MCP servers that only work on this computer, so the guard doesn't hold them |
 | `notify` | Notifications; turn them on with `notify.py` |
@@ -199,10 +238,13 @@ Before Rani or a worker runs a shell command or an MCP tool, a hook (`~/rani/scr
 - publishing packages, pushing images, deploys, `ssh`, and sending files to another computer
 - sending messages, and requests that carry data to a server other than localhost
 - MCP tools that aren't read tools, except servers in `local_mcp`
+- giving a session a worker's identity (`worker.py relink`), changing profiles, and starting a worker on a repo that seems to belong to another profile
+
+When a profile names a GitHub account, the guard also checks the real login before any `gh` command, asks if it is wrong or can't be checked, and names the account in its question.
 
 There are two exceptions for workers: a normal push to their own branch from their own worktree, and uploading evidence images from that worktree to their own GitLab project. Others only see such an image once an MR or comment links to it, which is still asked about, but the guard doesn't check what the image shows. Force pushes, branch deletion, and pushes to other branches are still held. If the hook fails to run, the action is refused.
 
-**Its limits.** This is a fence for agents that make mistakes, not a sandbox. It doesn't catch programs that hide what they do (such as a script that calls an API by itself), clicks in a browser, other agents started from inside a session, or Claude sessions you open yourself outside the template. Database migrations aren't held either; Rani is only told to ask. For important branches, keep branch protection on in GitHub or GitLab.
+**Its limits.** This is a fence for agents that make mistakes, not a sandbox. It doesn't catch programs that hide what they do (such as a script that calls an API by itself), clicks in a browser, other agents started from inside a session, or Claude sessions you open yourself outside the template. The GitHub check happens just before the command runs or before you approve it, so a login that disappears after that moment is not noticed, and `gh` inside a script is only checked for changes, not for its account. Database migrations aren't held either; Rani is only told to ask. For important branches, keep branch protection on in GitHub or GitLab.
 
 ## Update or remove
 
@@ -214,7 +256,11 @@ git pull --ff-only && python3 install.py
 python3 install.py --uninstall
 ```
 
-`--uninstall` restores the default layout and the old status line, and turns notifications off. The config and data in `~/rani` are left alone.
+One run updates or removes the scripts in every profile's folder. `--doctor` reports a folder with another version.
+
+`--uninstall` restores the default layout and the old status line, and turns notifications off. The config and data in `~/rani` and the other profiles' folders are left alone, and so are the Claude folders.
+
+To go back to a version without profiles, first remove the extra ones (`profile.py remove <id>`, which keeps their data and config), then check out the old version and run its `install.py`. The first profile goes on as before, but an old version ignores its account settings and uses `~/.claude` and gh's active account. After an update, `profile.py add` with the same id picks the data up again.
 
 ## License
 

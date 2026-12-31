@@ -67,7 +67,18 @@ python3 -I ~/rani/scripts/notify.py status
 ```
 Before enabling, ask whether the `test` notification really appeared on screen. If not, ask the user to allow Script Editor in System Settings > Notifications.
 
-## 7. Wrap up
+## 7. Profiles (optional)
+Only if the user wants to keep, for example, personal work and a job apart. Ask for the space name, GitHub login, Claude email, and git name and email of each profile. Then:
+```bash
+python3 -I ~/rani/scripts/profile.py add work --name Work --first-name Personal --space <name> --github <login> --claude-email <email> --git-name "<name>" --git-email <email>
+python3 -I ~/rani/scripts/profile.py check
+```
+- The user does every login that `check` asks for, in their own terminal. Never use `gh auth switch`: it changes the account for every terminal.
+- To give the first profile its own accounts too: `profile.py set <id> --claude-dir own ...`. Finish its running workers first: a restarted Rani in another Claude folder can't reach them with SendMessage. Offer `profile.py memory <id>` afterwards.
+- Offer to rename the space, whose default name `kerja` is Indonesian for "work": `profile.py set <id> --space "<name>"`.
+- Repo folders can come later: `profile.py folder add <path> --profile <id>`.
+
+## 8. Wrap up
 Report what was installed, what was skipped, and what failed. Give a first example for the rani tab: `start a worker for project <repo name>`. If the user wants to see the screens first, offer `python3 -I ~/rani/scripts/demo.py on`, and `off` to remove the samples.
 
 ## Update and remove
@@ -76,5 +87,5 @@ Report what was installed, what was skipped, and what failed. Give a first examp
 
 ## Changing this repo
 - Tests: `python3 -m unittest discover -s tests`. Mod: `herdr-app check herdr/mods/rani` (needs `local.js`, which the installer writes, so check the installed copy).
-- Don't commit `config.json`, `data/`, or personal addresses and names.
+- Don't commit `config.json`, `profiles.json`, `data/`, `gh/`, or personal addresses and names. Use made-up examples such as `acme.example`.
 - New adapter: see the Adapters section in the README.
