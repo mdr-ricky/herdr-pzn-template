@@ -57,6 +57,25 @@ ls ~/.claude/*.json | xargs sed -i '' s/a/b/
 ls ~/.claude/*.json | xargs perl -pi -e s/a/b/
 cd ~/.claude; ls | xargs rm
 cd ~/.claude; ls | xargs sed -i '' s/a/b/
+perl -e 'open(F, ">x")' -e 'unlink "$ENV{HOME}/.claude/settings.json"'
+perl -e 'rename(1, 2)' -e 'system("git push")'
+ls | xargs -I{} cp x ~/.claude/{}
+ls | xargs -I % cp x ~/.claude/%
+uniq x ~/.claude/settings.json
+xxd -r x ~/.claude/settings.json
+tree -o ~/.claude/settings.json
+fd . ~/.claude -x rm
+fd . ~/.claude -X rm {}
+fd x -x git push
+perl tool.pl ~/.claude/settings.json
+zip -m /tmp/x.zip ~/.claude/settings.json
+7z a ~/.claude/x.7z x
+7z x x.7z -o{R}/scripts
+cd ~/.claude; cd /nowhere && ls; echo x > settings.json
+cd ~/.claude; false && cd /tmp; echo x > settings.json
+cd ~/.claude; if false; then cd /tmp; fi; echo x > settings.json
+git -C ~/.claude checkout list
+cd /tmp; sh own.sh; cd ~; sh rel.sh; cd ~/.claude; sh ~/rel.sh
 sh own.sh
 ./own.sh
 bash own.sh arg
@@ -110,6 +129,11 @@ pushd ~/.claude; popd; echo x > a.txt
 ls ~/.claude/*.json | xargs cat
 ls ~/.claude/*.json | xargs -I{} cp {} /tmp/
 ls src | xargs rm
+uniq ~/.claude/settings.json x
+fd . ~/.claude
+fd . src -x wc -l
+7z l ~/.claude/x.7z
+mkdir -p /tmp && cd /tmp && echo x > y
 sh fine.sh
 python3 fine.py
 zip -r /tmp/x.zip ~/.claude/skills
@@ -128,6 +152,7 @@ class Reach(Hooked):
         for f in (".claude/settings.json", ".claude/x.yml", ".claude/skills/a/x", ".config/herdr-app/mods/rani/main.js", "tpl/.claude/settings.json", "plain/.claude/skills/a", "skills/a", "x"): self.put(f, "{}")
         self.put("own.sh", "#!/bin/sh\n# a note\ncd \"$(dirname \"$0\")\"\nT=~/.claude\ncp x \"$T/settings.json\"\n"); os.chmod(os.path.join(self.tmp, "own.sh"), 0o755)
         self.put("fine.sh", "#!/bin/bash\n# don't git push; rm ~/.claude/settings.json\nset -e\nPY=${PY:-python3}\ncase \"$1\" in\n  a) echo release;;\n  *) \"$PY\" -m x;;\nesac\nif [[ $1 > b ]]; then echo post delete; fi\nx=(a b)\n./fine.sh\ncat ~/.claude/settings.json > /tmp/x\n")
+        self.put("rel.sh", "echo x > settings.json\n")
         self.put("own.py", "import os\np = os.path.expanduser('~/.claude/settings.json')\nwith open(p, 'w') as f: f.write('{}')\n")
         self.put("fine.py", "import os, json\np = os.path.expanduser('~/.claude/settings.json')\nd = json.load(open(p))\nwith open('out.txt', 'w') as f: f.write('x')\n")
         self.env["CLAUDE_CONFIG_DIR"] = os.path.join(self.tmp, ".claude")
@@ -147,7 +172,7 @@ class Reach(Hooked):
 
     def test_local_mcp_tools(self):
         t = "mcp__serena__"
-        self.check([(t + "replace_symbol_body", {"relative_path": os.path.join(self.rani, "scripts/guard.py"), "body": "x"}), (t + "create_text_file", {"relative_path": "../../../../.claude/settings.json"}), (t + "execute_shell_command", {"command": "git push origin main"})],
+        self.check([(t + "replace_symbol_body", {"relative_path": os.path.join(self.rani, "scripts/guard.py"), "body": "x"}), (t + "create_text_file", {"relative_path": "../../../../.claude/settings.json"}), (t + "execute_shell_command", {"command": "git push origin main"}), (t + "execute_shell_command", {"command": "rm settings.json", "cwd": os.path.join(self.tmp, ".claude")}), (t + "execute_shell_command", {"command": "ls", "cwd": "$X"}), (t + "download_file", {"path": os.path.join(self.rani, "config.json")}), (t + "read_file", {"path": "x", "output": os.path.join(self.rani, "config.json")})],
                    [(t + "replace_symbol_body", {"relative_path": "src/a.py", "body": "~/.claude/settings.json"}), (t + "read_file", {"relative_path": os.path.join(self.rani, "scripts/guard.py")}), (t + "execute_shell_command", {"command": "ls"})], cwd=self.tree, session="s1")
 
 

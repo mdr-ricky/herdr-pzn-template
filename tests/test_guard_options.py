@@ -158,6 +158,8 @@ curl --conf x https://a.example
 curl --prox http://proxy.example -d a=1 http://localhost/
 http GET https://a.example @file
 http GET https://a.example a.b=1
+http GET https://a.example q==@file
+http GET https://a.example X:@file
 mattermost --unknown x send town hello
 """.strip().split("\n")
 

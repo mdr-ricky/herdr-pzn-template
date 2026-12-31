@@ -140,6 +140,8 @@ def written(name, args, isdir=lambda p: False):
         return after(args if mode.startswith("-") else ["-" + mode, *args[1:]], "-f", "--file"), False
     if name == "unzip": return ([] if any(re.match(r"-[A-Za-z]*[lptvz]", x) for x in args) else after(args, "-d") or ["."]), False
     if name in ("awk", "gawk", "mawk", "nawk"): return awk_writes(args), False
+    if name in OUTPUTS: return operands(args, {"-c", "-l", "-s", "-f", "-w", "-g", "-o", "-n"} if name == "xxd" else {"-f", "-s", "-w"})[OUTPUTS[name]:], False
+    if name in ("tree", "scc", "cloc", "less", "more"): return after(args, "-o", "--output", "--out", "--log-file", "--LOG-FILE") + (after(args, "-O") if name == "less" else []), False
     if name == "json.tool": return words[1:], False
     if name == "sort": return after(args, "-o", "--output"), False
     if name == "plutil": return ([] if {"-p", "-lint"} & set(args) else words + after(args, "-o")), False
@@ -151,17 +153,21 @@ def written(name, args, isdir=lambda p: False):
 READERS = {"cat", "head", "tail", "less", "more", "bat", "ls", "eza", "exa", "tree", "stat", "file", "du", "df", "wc", "grep", "egrep", "fgrep", "zgrep", "rg", "ag", "ack", "zcat", "gzcat", "bzcat", "xzcat", "diff", "cmp", "colordiff", "delta", "comm", "diff3", "jq", "cut", "tr", "nl", "od", "xxd", "hexdump",
            "strings", "md5", "md5sum", "shasum", "sha1sum", "sha256sum", "cksum", "sum", "readlink", "realpath", "basename", "dirname", "test", "[", "[[", "echo", "printf", "print", "true", "false", ":", "cd", "pushd", "popd", "fd", "fdfind", "fzf", "which", "whereis", "type", "command", "open", "code", "cursor", "subl", "pbcopy",
            "column", "paste", "join", "fold", "fmt", "rev", "tac", "uniq", "mdls", "mdfind", "lsof", "fuser", "ncdu", "tokei", "cloc", "scc", "shellcheck", "ps", "pgrep", "pkill", "kill", "wait", "sleep", "exit", "return", "set", "unset", "shift", "trap", "export", "declare", "typeset", "local", "readonly", "read", "for", "case", "in", "select", "function",
-           "man", "say", "date", "whoami", "seq", "expr", "let", "hc", "herdr-app", "eval", "source", ".", "git", "find", "gh", "glab", "claude", "py_compile", "gron", "vimdiff", "seq", "getfacl", "ssh", "sftp", "rclone"}
+           "man", "say", "date", "whoami", "seq", "expr", "let", "hc", "herdr-app", "eval", "source", ".", "git", "find", "gh", "glab", "claude", "py_compile", "gron", "getfacl", "ssh", "sftp", "rclone"}
+OUTPUTS = {"uniq": 1, "xxd": 1}  # readers whose second file is written
 KNOWN = ALL | LAST | READERS | {"sed", "gsed", "perl", "ruby", "dd", "curl", "wget", "tar", "bsdtar", "unzip", "sort", "plutil", "defaults", "awk", "gawk", "mawk", "nawk", "json.tool"}
 IN_PLACE = re.compile(r"-[A-Za-z0-9]*i|--in-place")
 
 
-def given_to(name, args, at):
+def given_to(name, args, at, script=False):
     """The paths a program was given that isn't known only to read them, so it may change them. Text that merely names a path doesn't count."""
     name = name.lower()
-    if name in KNOWN: return []
+    if name in KNOWN and not script: return []
     if name in ("yq", "gzip", "bzip2", "xz", "zstd", "gunzip") and not any(IN_PLACE.match(x) for x in args) and (name == "yq" or any(re.match(r"-[A-Za-z0-9]*[clt]|--(?:stdout|list|test)", x) for x in args)): return []
-    if name in ("zip", "7z"): args = operands(args)[:1]
+    if name == "zip" and not any(re.match(r"-[A-Za-z]*m|--move", x) for x in args): args = operands(args)[:1]
+    if name in ("7z", "7za", "7zz"):
+        if args[:1] and args[0] in ("l", "t"): return []
+        args = [x[2:] for x in args if re.match(r"-o.", x)] or ["./."] if args[:1] and args[0] in ("x", "e") else operands(args)[1:2]
     out = []
     for x in args:
         if x.startswith("-"):

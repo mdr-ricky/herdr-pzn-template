@@ -236,7 +236,9 @@ Before Rani or a worker runs a shell command or an MCP tool, a hook (`~/rani/scr
 
 - push, PR/MR, merge, comment, issue, release, and other changes through `git`, `gh`, or `glab`
 - publishing packages, pushing images, deploys, `ssh`, and sending files to another computer
-- sending messages, and requests that carry data to a server other than localhost
+- sending messages, and requests that carry data to a server other than localhost, also in code that is run
+- database migrations (`prisma migrate deploy`, `rails db:migrate`, `manage.py migrate` and so on), except with `RAILS_ENV=test` or the like; `prisma migrate dev` is free
+- any of these started by another program (`xcrun`, `uv run`, `docker exec`, `tmux`), a shell script or a package script
 - MCP tools that aren't read tools, except servers in `local_mcp`
 - changes to what decides the rules: Rani's folders, `~/.claude*`, a project's `.claude/settings.json`, Herdr's folder (`~/.config/herdr-app`) and LaunchAgents, whether through a file tool (Edit, Write, NotebookEdit), a local MCP tool, a shell command or a script; `claude config set`, `claude mcp add` and the like; and running this template's `install.py`
 - giving a session a worker's identity (`worker.py relink`), changing profiles, and starting a worker on a repo that seems to belong to another profile
@@ -247,7 +249,7 @@ When a profile names a GitHub account, the guard also checks the real login befo
 
 There are two exceptions for workers: a normal push to their own branch from their own worktree, and uploading evidence images from that worktree to their own GitLab project. Others only see such an image once an MR or comment links to it, which is still asked about, but the guard doesn't check what the image shows. Force pushes, branch deletion, and pushes to other branches are still held. If the hook fails to run, the action is refused.
 
-**Its limits.** This is a fence for agents that make mistakes, not a sandbox. It doesn't catch programs that hide what they do (such as a script that calls an API by itself), clicks in a browser, other agents started from inside a session, or Claude sessions you open yourself outside the template. The GitHub check happens just before the command runs or before you approve it, so a login that disappears after that moment is not noticed, and `gh` inside a script is only checked for changes, not for its account. Database migrations aren't held either; Rani is only told to ask. For important branches, keep branch protection on in GitHub or GitLab.
+**Its limits.** This is a fence for agents that make mistakes, not a sandbox. It doesn't catch programs that hide what they do (a script is read before it runs, but not what it imports, nor an address it builds itself), clicks in a browser, other agents started from inside a session, or Claude sessions you open yourself outside the template. The GitHub check happens just before the command runs or before you approve it, so a login that disappears after that moment is not noticed, and `gh` inside a script is only checked for changes, not for its account. For important branches, keep branch protection on in GitHub or GitLab.
 
 ## Update or remove
 

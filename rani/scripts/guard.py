@@ -5,7 +5,7 @@ What it can't be sure about is held too. A worker may push normally to its own b
 """
 import json, os, re, shlex, signal, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import places
+import launch, places
 
 # Words that make a command worth a question when the guard can't read it.
 OUTWARD = re.compile(r"(?i)(?<![a-z])(?:push|publish|deploy|release|merge|send|send-email|upload|post|put|patch|delete|mutation|comment|approve|gh|glab|curl|wget|ssh|scp|sftp|rsync|rclone|mail|mattermost|slack|kubectl|terraform|aws|gcloud)(?![a-z])")
@@ -15,7 +15,8 @@ CODE = {"python", "node", "ruby", "perl", "php", "deno", "bun", "osascript"}
 WRAP = {"sudo": {"-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U", "-r", "-t", "--user", "--group", "--host", "--prompt", "--chdir", "--chroot", "--role", "--type", "--command-timeout"}, "env": set(), "command": set(), "builtin": set(), "exec": {"-a"}, "nohup": set(), "time": {"-o", "-f"},
         "nice": {"-n"}, "ionice": {"-c", "-n"}, "caffeinate": {"-t", "-w"}, "timeout": {"-s", "-k", "--signal", "--kill-after"}, "gtimeout": {"-s", "-k"}, "stdbuf": {"-i", "-o", "-e"},
         "xargs": {"-I", "-n", "-P", "-L", "-d", "-a", "-E", "-s", "-J", "-R"}, "setsid": set(), "doas": {"-u"}, "rtk": set(), "watch": {"-n"},
-        "npx": {"-p", "--package"}, "bunx": set(), "pnpx": set(), "dlx": set(), "mise": set(), "direnv": set(), "dotenv": {"-e"}, "op": set()}
+        "npx": {"-p", "--package"}, "bunx": set(), "pnpx": set(), "dlx": set(), "mise": set(), "direnv": set(), "dotenv": {"-e"}, "op": set(),
+        "xcrun": {"--sdk", "-sdk", "--toolchain", "-toolchain"}, "arch": {"-arch", "-e", "-d"}, "unbuffer": set(), "chronic": set()}
 WORDS = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "}", "done", "fi", "esac"}
 OWN = {("cleanup.py", "remove"): "deletes a worker's worktree", ("worker.py", "relink"): "gives a session a worker's identity and its right to push",
        ("profile.py", "add"): "adds a profile", ("profile.py", "set"): "changes a profile's accounts or space", ("profile.py", "remove"): "removes a profile", ("profile.py", "folder"): "changes a profile's repo folders", ("profile.py", "memory"): "copies memory between Claude folders"}
@@ -342,11 +343,16 @@ def cloud_reads(name, args):
     return not (verb in ("config", "auth") and words[1:] and CHANGE.match(words[1]))
 
 
+# Programs the guard judges by their own rules, or that never run what they are given.
+HANDLED = places.READERS | SHELLS | CODE | CLOUD | {"npm", "pnpm", "yarn", "bun", "mattermost", "curl", "wget", "http", "https", "xh", "scp", "rsync", "sftp", "rclone", "ssh", "docker", "podman", "nerdctl", "mail", "sendmail", "mutt", "msmtp", "telegram-send", "slack",
+                                                    "cargo", "gem", "twine", "poetry", "uv", "flit", "hatch", "mvn", "gradle", "gradlew", "mvnw", "make", "just", "task", "rake", "composer", "notify-send"} | places.ALL | places.LAST
+
+
 class Guard:
     def __init__(self, cwd, worker=None, strict=False):
         self.cwd, self.worker, self.strict, self.depth, self.whole, self.bare, self.known, self.simple, self.vars = cwd, worker, strict, 0, "", False, None, False, {}
         # Where a relative path may lead: more than one folder when a `cd` may have failed, None when it can't be read. `self.cwd` is stricter and decides about pushes.
-        self.at, self.stack, self.last, self.left, self.script, self.looked = [cwd], [], [cwd], [cwd], False, set()
+        self.at, self.stack, self.last, self.left, self.script, self.looked, self.maybe, self.stayed = [cwd], [], [cwd], [cwd], False, set(), False, []
 
     def seen(self): return self.whole + "\n" + joined(self.whole)
 
@@ -389,8 +395,8 @@ class Guard:
             to = words[0] if words else "~"
             new = list(dict.fromkeys(p for d in old for p in places.resolve(to, d, self.vars) or [None]))
             if name == "pushd": self.stack.append(old)
-        # A folder that isn't there leaves the shell where it was, unless `&&` stops it.
-        if after != "&&" and not all(d and os.path.isdir(d) for d in new): new = list(dict.fromkeys([*new, *old]))
+        # The shell stays where it was when the folder isn't there, or when the `cd` itself may be skipped. In the same `&&` chain neither matters.
+        if self.maybe or not all(d and os.path.isdir(d) for d in new): self.stayed += old
         self.at, self.last = new, old
 
     def shell(self, text, cwd=None):
@@ -419,13 +425,18 @@ class Guard:
         except ValueError:  # an apostrophe in a comment is the usual cause
             try: commands = split(lines(re.sub(r"(?m)(^|\s)#.*$", "", plain)) if self.simple else plain)
             except ValueError: self.unsure("the quoting in this command can't be read"); commands = []
-        saved = []  # the folders to go back to when a subshell ends
+        saved, blocks, prior = [], 0, ""  # `saved`: the folders to go back to when a subshell ends
         for words, piped, files, inside, after in commands:
             while saved and saved[-1][0] != inside[:len(saved[-1][0])]: self.at = saved.pop()[1]
             if inside and (not saved or saved[-1][0] != inside): saved.append((inside, self.at))
             self.writes(files)
             here = self.at
+            first = words[0] if words else ""
+            blocks = max(0, blocks + (first in ("if", "while", "until", "for", "case", "select")) - (first in ("fi", "done", "esac")))
+            self.maybe = blocks > 0 or prior in ("&&", "||")
             self.command(words, piped, bodies, text, after)
+            prior = after
+            if after != "&&": self.at, self.stayed = list(dict.fromkeys([*self.at, *self.stayed])), []
             if piped or after in ("|", "|&", "&"): self.at = here  # its own process
         while saved: self.at = saved.pop()[1]
         self.left = self.at
@@ -434,21 +445,27 @@ class Guard:
 
     def code(self, text):
         if risky(re.sub(r"""["',\[\]()]+""", " ", text)): raise Ask("this code runs an outbound action")
+        before, self.script = self.script, True
+        try:
+            for x in launch.commands(text): self.shell(x) if isinstance(x, str) else self.command(x)
+        finally: self.script = before
 
     def inline(self, text):
         """Code written in the command itself."""
         self.code(text)
+        if launch.requests(text, LOCAL, False): raise Ask("this code sends data to a server")
         why = next((w for d in self.at for w in [places.code_changes(text, d, self.own_tree())] if w), None)
         if why: raise Ask(f"this code changes {why}")
 
     def stored(self, text):
         """Code in a script file."""
         self.code(text)
+        if launch.requests(text, LOCAL, True): raise Ask("this script sends data to a server")
         why = places.script_changes(text, self.at[0], self.own_tree())
         if why: raise Ask(f"this script changes {why}")
 
     def command(self, words, piped=False, bodies=(), text="", after=""):
-        env, fed = {}, False
+        env, fed, watched = {}, False, False
         if words[:1] == ["for"] and words[2:3] == ["in"]: self.vars[words[1]] = "{" + ",".join(words[3:]) + "}" if len(words) > 4 else "".join(words[3:])
         while words:
             if words[0] in WORDS: words = words[1:]; continue
@@ -457,7 +474,8 @@ class Guard:
                 env[m[1]] = m[2]; words = words[1:]; continue
             name = os.path.basename(words[0])
             if name not in WRAP: break
-            if name == "xargs": fed = "placed" if any(re.match(r"-[A-Za-z0]*[IJ]|--replace", x) for x in words) else "last"
+            watched |= name == "watch"
+            if name == "xargs": fed = next(iter(places.after(words[1:], "-I", "-J") or [x.partition("=")[2] or "{}" for x in words if x.startswith("--replace")]), None) or "last"
             rest, valued = words[1:], WRAP[name]
             # These drop the session's environment, and with it the profile's GitHub login.
             if name in ("sudo", "doas"): self.bare = True
@@ -480,7 +498,9 @@ class Guard:
         if not words or words[0] in ("export", "declare", "typeset", "local", "readonly"):
             self.vars.update({k: v for k, eq, v in (x.partition("=") for x in words[1:]) if eq} if words else env)
         if not words: return
+        if watched and re.search(r"\s", words[0]): return self.shell(" ".join(words))
         own_action(words)
+        if launch.migration(words, {**self.vars, **env}): raise Ask("changes a database's structure")
         if places.installs(words, self.cwd, self.vars): raise Ask("installs or removes Rani's files, the guard included")
         name, args = os.path.basename(words[0]), words[1:]
         if "$" in words[0]: return self.unsure("the program's name is only known when it runs")
@@ -491,10 +511,19 @@ class Guard:
         inplace = name.lower() in places.ALL or name in ("sed", "gsed", "perl", "ruby") and any(places.IN_PLACE.match(x) for x in args) or name in ("awk", "gawk") and "inplace" in args
         if fed:  # the files come from another command
             if inplace: self.writes(["."])
-            if (inplace or files and not (name in places.LAST and fed == "placed") or name in places.LAST and fed == "last" or name.lower() not in places.KNOWN) and places.mentioned(self.seen()): raise Ask("may change Claude's settings or Rani's files")
+            if (inplace or files and (name not in places.LAST or any(fed in x for x in places.operands(args)[-1:] + places.after(args, "-t", "--target-directory"))) or name in places.LAST and fed == "last" or name.lower() not in places.KNOWN) and places.mentioned(self.seen()): raise Ask("may change Claude's settings or Rani's files")
         code = base in CODE or base in ("tsx", "ts-node")
         if not code and name not in SHELLS: self.writes(places.given_to(name, args, self.at))
         if name in ("cd", "pushd", "popd"): self.enter(name, args, after)
+        if name in launch.RUNNERS and launch.RUNNERS[name] in args:
+            for w in commands(args[args.index(launch.RUNNERS[name]) + 1:], {"--with", "--python", "-p", "--project", "--directory", "--env-file", "--extra", "--group", "-n", "--name"}): self.command(w)
+        elif name in ("fd", "fdfind"):
+            for x in ("-x", "-X", "--exec", "--exec-batch"):
+                if x in args:
+                    rest, where = args[args.index(x) + 1:], options(args[:args.index(x)], {"-e", "--extension", "-t", "--type", "-d", "--max-depth", "-E", "--exclude"})[1:] or ["."]
+                    self.command(rest if any("{}" in y for y in rest) else [*rest, "{}"])
+                    self.command([z for y in rest for z in (where if y == "{}" else [y])] + ([] if "{}" in rest else where))
+        elif name not in HANDLED or name in ("docker", "podman", "nerdctl") and {"run", "exec"} & set(args[:3]): self.launched(name, args)
         if name == "cd" or name == "pushd":
             to = (options(args) or ["~"])[0]
             self.cwd = os.path.normpath(os.path.join(self.cwd, os.path.expanduser(to))) if self.cwd and not re.search(r"[$`*?]", to) and to != "-" else None
@@ -505,13 +534,13 @@ class Guard:
             for i, x in enumerate(args):
                 if x in ("-c", "-e", "-p", "-r", "--eval", "--print", "eval") and args[i + 1:]:
                     self.inline(args[i + 1])
-                    if places.CHANGES.search(args[i + 1]): self.writes(places.given_to(base, args[i + 2:], self.at)); break
+                    if places.CHANGES.search(args[i + 1]): self.writes(places.given_to(base, args[i + 2:], self.at, True))
             if "<<<" in text: self.inline(text)
             if not options(args) or "-" in args: self.inline("\n".join(bodies) + (text if piped else ""))
             else:
                 script = options(args)[0]
                 self.file(script, self.stored)
-                if not any(self.own_script(p) for p in self.paths(script)) and not any(x in ("-c", "-e", "-p", "-r", "--eval", "--print", "eval") or re.match(r"-[a-z]*e$", x) for x in args): self.writes(places.given_to(base, args[args.index(script) + 1:], self.at))
+                if not any(self.own_script(p) for p in self.paths(script)) and not any(x in ("-c", "-e", "-p", "-r", "--eval", "--print", "eval") or re.match(r"-[a-z]*e$", x) for x in args): self.writes(places.given_to(base, args[args.index(script) + 1:], self.at, True))
         elif name == "claude": self.claude(args)
         elif name == "git": self.git(args, env)
         elif name in ("gh", "glab"): self.forge(name, args)
@@ -546,6 +575,19 @@ class Guard:
                     rest = args[args.index(flag) + 1:]
                     self.command(rest)
                     if any("{}" in x for x in rest): self.command([y for x in rest for y in (where if x == "{}" else [x])])
+
+    def launched(self, name, args):
+        """A program the guard doesn't know may run what it is given."""
+        if name in launch.INSTALLERS: return
+        if name == "script":
+            for i, x in enumerate(args):
+                if re.fullmatch(r"-[a-z]*c", x) and args[i + 1:]: return self.shell(args[i + 1])
+            return self.command(options(args, {"-t", "-T"})[1:])
+        for i, x in enumerate(args):
+            if i and args[i - 1] in launch.PROSE: continue
+            m = re.match(r"\s*(?:\w+=\S+\s+)*(\S+)\s", x)
+            if m and os.path.basename(m[1]) in launch.OUTBOUND: self.shell(x)
+            elif os.path.basename(x) in launch.OUTBOUND and args[i + 1:]: self.command(args[i:]); break
 
     def claude(self, args):
         """Claude's own commands that change its settings, servers, plugins or login."""
@@ -584,12 +626,16 @@ class Guard:
         elif re.match(r"#!.*\b(?:python|node|ruby|perl|php|deno|bun)", text): self.stored(text)
         elif risky(re.sub(r"(?m)^\s*#.*$", "", text)): raise Ask(f"the script {os.path.basename(path)} contains an outbound action")
         elif os.path.realpath(path) not in self.looked:
-            self.looked.add(os.path.realpath(path))
-            before = self.whole, self.simple, self.script, self.vars, self.stack
-            self.simple, self.script, self.vars = False, True, dict(self.vars)
-            try: self.shell(text)
-            except Ask as e: raise Ask(f"the script {os.path.basename(path)}: {e}")
-            finally: self.whole, self.simple, self.script, self.vars, self.stack = before
+            self.stored_shell(f"the script {os.path.basename(path)}", text, os.path.realpath(path))
+
+    def stored_shell(self, name, text, key):
+        """Shell commands kept in a file, judged one by one. `looked` only keeps a script that runs itself from going round."""
+        self.looked.add(key)
+        before = self.whole, self.simple, self.script, self.vars, self.stack
+        self.simple, self.script, self.vars = False, True, dict(self.vars)
+        try: self.shell(text)
+        except Ask as e: raise Ask(f"{name}: {e}")
+        finally: self.whole, self.simple, self.script, self.vars, self.stack = before; self.looked.discard(key)
 
     def git(self, args, env):
         where, trees = "", [v for v in (env.get("GIT_WORK_TREE"), self.vars.get("GIT_WORK_TREE"), os.environ.get("GIT_WORK_TREE")) if v]
@@ -606,7 +652,7 @@ class Guard:
         sub, rest = args[0], args[1:]
         if "$" in sub: raise Ask("the git command is only known when it runs")
         in_repo = lambda x: x if re.match(r"[~/$]", x) else os.path.join(where, x) if where else x
-        if sub in places.GIT_WRITES and rest[:1] not in (["list"], ["show"]): self.writes([where or ".", *map(in_repo, trees)])
+        if sub in places.GIT_WRITES and not (sub == "stash" and rest[:1] in (["list"], ["show"])): self.writes([where or ".", *map(in_repo, trees)])
         if sub in ("clone", "worktree", "bundle", "init"): self.writes(map(in_repo, options(rest)[sub != "init":]))
         if sub != "config": self.writes(map(in_repo, places.after(rest, "--output", "--output-directory", "--separate-git-dir") + (places.after(rest, "-o") if sub in ("archive", "format-patch") else [])))
         elif not {"--get", "--get-all", "--get-regexp", "--list", "-l", "get", "list"} & set(rest): self.writes(map(in_repo, places.after(rest, "--file", "-f")))
@@ -739,11 +785,16 @@ class Guard:
         if words[0] in ("exec", "dlx", "x"): return self.command(words[1:])
         script = words[1] if words[0] in ("run", "run-script") and words[1:] else words[0]
         if SCRIPT.search(script) and "--dry-run" not in args: raise Ask(f"runs the script {script}")
-        for folder in [self.cwd] if self.cwd else []:
-            try:
-                with open(os.path.join(folder, "package.json"), encoding="utf-8") as f: body = json.load(f).get("scripts", {}).get(script, "")
-            except (OSError, ValueError, AttributeError): break
-            if body and risky(body): raise Ask(f"the script {script} contains an outbound action")
+        if not self.cwd: return
+        try:
+            with open(os.path.join(self.cwd, "package.json"), encoding="utf-8") as f: scripts = json.load(f).get("scripts", {})
+        except (OSError, ValueError, AttributeError): return
+        if not isinstance(scripts, dict): return
+        for x in ("pre" + script, script, "post" + script):  # npm runs all three
+            body = scripts.get(x)
+            if not isinstance(body, str) or not body: continue
+            if risky(body): raise Ask(f"the script {x} contains an outbound action")
+            if (self.cwd, x) not in self.looked: self.stored_shell(f"the script {x}", body, (self.cwd, x))
 
     def mattermost(self, args):
         for words in commands(args, {"-u", "--url", "-t", "--token", "-p", "--provider", "--team-id", "--channels-config", "--env", "--profile"}, {"--json"}):
@@ -771,7 +822,7 @@ class Guard:
         elif name == "wget": body = any(re.match(r"--(?:post-|body-)", x) for x in args)
         if name in ("http", "https", "xh"):
             if urls and re.fullmatch(r"[A-Za-z]+", urls[0]) and urls[1:]: method, urls = urls[0], urls[1:]
-            sends = any(re.search(r"^[\w-]+:?=", x) for x in urls[1:]); body = any(not re.match(r"[^=:@]+(?::(?!=)|==)", x) for x in urls[1:]); urls = urls[:1]
+            sends = any(re.search(r"^[\w-]+:?=", x) for x in urls[1:]); body = any(not re.match(r"[^=:@]+(?::(?![=@])|==(?!@))", x) for x in urls[1:]); urls = urls[:1]
         if method.upper() in ("GET", "HEAD", "OPTIONS"): sends = False
         elif method: sends = True
         elif "-G" in args or "--get" in args: sends = False
@@ -798,8 +849,8 @@ def mcp(tool, local=()):
 def mcp_files(tool, given):
     """Paths given to an MCP tool that doesn't only read."""
     words = [w.lower() for w in re.findall(r"[a-z]+|[A-Z][a-z]*", tool[5:].partition("__")[2])]
-    if words and words[0] in MCP_READ: return []
-    return [x for k, v in given.items() if re.search(r"(?i)path|file|dir|folder|dest|target", k) for x in (v if isinstance(v, list) else [v]) if isinstance(x, str) and x and "\n" not in x]
+    reads = words and words[0] in MCP_READ - {"download", "export", "screenshot"}
+    return [x for k, v in given.items() if re.search(r"(?i)dest|target|output|save|out_?(?:file|path)" if reads else r"(?i)path|file|dir|folder|dest|target|output|save", k) for x in (v if isinstance(v, list) else [v]) if isinstance(x, str) and x and "\n" not in x]
 
 
 def worker_of(session, item=None):
@@ -828,6 +879,10 @@ def judge(d, item=None):
                     why = places.protected(os.path.join(cwd, os.path.expanduser(x)), w and w["worktree"])
                 if why: raise Ask(f"changes {why} ({os.path.basename(x)})")
         if (tool in ("Bash", "Monitor", "PowerShell", "Execute") or tool.startswith("mcp__")) and isinstance(given.get("command"), str) and given["command"]:
+            if tool.startswith("mcp__"):
+                other = next((given[k] for k in given if re.fullmatch(r"(?i)cwd|work(?:ing)?_?dir(?:ectory)?|directory|dir|folder", k) and isinstance(given[k], str) and given[k]), None)
+                if other and "$" in other: raise Ask("runs a command in a folder the guard can't read")
+                if other: cwd = os.path.normpath(os.path.join(cwd, os.path.expanduser(other)))
             Guard(cwd, worker_of(d.get("session_id"), item), strict=bool(item)).shell(given["command"])
     except Ask as e: return str(e)
     finally: signal.alarm(0)
