@@ -67,6 +67,18 @@ tree -o ~/.claude/settings.json
 fd . ~/.claude -x rm
 fd . ~/.claude -X rm {}
 fd x -x git push
+fd --search-path ~/.claude x -x rm
+fd --base-directory=~/.claude x -x rm
+fd -j 4 x ~/.claude -x rm
+7z -y x x.7z -o{R}/scripts
+7z a -sdel /tmp/x.7z ~/.claude/settings.json
+cd ~/.claude; uv run cd /tmp; echo x > settings.json
+cd ~/.claude; env cd /tmp; echo x > settings.json
+cd ~/.claude; sometool "sh -c 'cd /tmp'"; echo x > settings.json
+cd ~/.claude; python3 -c 'import os; os.system("cd /tmp")'; echo x > settings.json
+cd ~/.claude; cd /nowhere && eval "ls; ls"; echo x > settings.json
+cd ~/.claude; cd /nowhere && echo $(ls; ls); echo x > settings.json
+watch "X=1 rm ~/.claude/settings.json"
 perl tool.pl ~/.claude/settings.json
 zip -m /tmp/x.zip ~/.claude/settings.json
 7z a ~/.claude/x.7z x

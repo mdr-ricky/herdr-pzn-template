@@ -16,7 +16,7 @@
   "account": { "github": "", "github_id": null, "claude_dir": "", "claude_email": "", "git_name": "", "git_email": "", "ssh_host": "" },
   "github": false,
   "gitlab_hosts": [],
-  "local_mcp": ["serena", "semble", "headroom", "context7", "ide", "playwright", "chrome-devtools"],
+  "local_mcp": ["serena", "semble", "headroom", "context7", "ide"],
   "adapters": {},
   "notify": {
     "enabled": false,

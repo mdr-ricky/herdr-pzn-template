@@ -3,7 +3,7 @@
 It reads shell commands, the files that tools and commands change, and MCP tool names. This is a fence for agents that make mistakes, not a sandbox for programs that hide on purpose.
 What it can't be sure about is held too. A worker may push normally to its own branch.
 """
-import json, os, re, shlex, signal, subprocess, sys
+import contextlib, json, os, re, shlex, signal, subprocess, sys, zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import launch, places
 
@@ -348,6 +348,24 @@ HANDLED = places.READERS | SHELLS | CODE | CLOUD | {"npm", "pnpm", "yarn", "bun"
                                                     "cargo", "gem", "twine", "poetry", "uv", "flit", "hatch", "mvn", "gradle", "gradlew", "mvnw", "make", "just", "task", "rake", "composer", "notify-send"} | places.ALL | places.LAST
 
 
+def picture(d):
+    """Whether these bytes are one whole picture, with nothing after it: the first bytes alone could stand before any other text."""
+    if d.startswith(b"\x89PNG\r\n\x1a\n"):
+        i, kinds = 8, []
+        while i + 12 <= len(d):
+            size, kind = int.from_bytes(d[i:i + 4], "big"), d[i + 4:i + 8]
+            if i + 12 + size > len(d) or zlib.crc32(d[i + 4:i + 8 + size]) != int.from_bytes(d[i + 8 + size:i + 12 + size], "big"): return False
+            kinds.append(kind); i += 12 + size
+            if kind == b"IEND": break
+        return i == len(d) and kinds[:1] == [b"IHDR"] and b"IDAT" in kinds and kinds[-1] == b"IEND"
+    if d.startswith(b"\xff\xd8\xff"):
+        i = 2
+        while i + 4 <= len(d) and d[i] == 0xFF and d[i + 1] != 0xDA: i += 2 + int.from_bytes(d[i + 2:i + 4], "big")
+        return d[i:i + 2] == b"\xff\xda" and d.find(b"\xff\xd9", i) == len(d) - 2
+    if d.startswith((b"GIF87a", b"GIF89a")): return len(d) > 20 and d.endswith(b"\0;")
+    return d[:4] == b"RIFF" and d[8:12] == b"WEBP" and d[12:15] == b"VP8" and int.from_bytes(d[4:8], "little") + 8 == len(d)
+
+
 class Guard:
     def __init__(self, cwd, worker=None, strict=False):
         self.cwd, self.worker, self.strict, self.depth, self.whole, self.bare, self.known, self.simple, self.vars = cwd, worker, strict, 0, "", False, None, False, {}
@@ -409,7 +427,7 @@ class Guard:
         self.depth += 1
         if text not in self.whole: self.whole += "\n" + text  # an alias or a script adds its own text
         if self.depth > 8: raise Ask("the command is nested too deeply")
-        before, was, self.cwd = self.cwd, self.at, cwd or self.cwd
+        before, was, stayed, self.cwd, self.stayed = self.cwd, self.at, self.stayed, cwd or self.cwd, []
         if cwd: self.at = [cwd]
         if self.simple: line, bodies = heredocs(text)
         else:
@@ -436,10 +454,10 @@ class Guard:
             self.maybe = blocks > 0 or prior in ("&&", "||")
             self.command(words, piped, bodies, text, after)
             prior = after
-            if after != "&&": self.at, self.stayed = list(dict.fromkeys([*self.at, *self.stayed])), []
             if piped or after in ("|", "|&", "&"): self.at = here  # its own process
+            if after != "&&": self.at, self.stayed = list(dict.fromkeys([*self.at, *self.stayed])), []
         while saved: self.at = saved.pop()[1]
-        self.left = self.at
+        self.left, self.stayed = self.at, stayed
         if self.depth > 1: self.cwd, self.at = before, was
         self.depth -= 1
 
@@ -447,8 +465,18 @@ class Guard:
         if risky(re.sub(r"""["',\[\]()]+""", " ", text)): raise Ask("this code runs an outbound action")
         before, self.script = self.script, True
         try:
-            for x in launch.commands(text): self.shell(x) if isinstance(x, str) else self.command(x)
+            for x in launch.commands(text):
+                with self.aside(): self.shell(x) if isinstance(x, str) else self.command(x)
         finally: self.script = before
+
+    @contextlib.contextmanager
+    def aside(self):
+        """For what another program starts: a `cd` or a variable in there does not reach this shell."""
+        keep = {k: getattr(self, k) for k in ("cwd", "at", "last", "stayed", "bare")}
+        stack, known = list(self.stack), dict(self.vars)
+        try: yield
+        finally:
+            self.__dict__.update(keep); self.stack, self.vars = stack, known
 
     def inline(self, text):
         """Code written in the command itself."""
@@ -465,7 +493,7 @@ class Guard:
         if why: raise Ask(f"this script changes {why}")
 
     def command(self, words, piped=False, bodies=(), text="", after=""):
-        env, fed, watched = {}, False, False
+        env, fed, outside = {}, False, False
         if words[:1] == ["for"] and words[2:3] == ["in"]: self.vars[words[1]] = "{" + ",".join(words[3:]) + "}" if len(words) > 4 else "".join(words[3:])
         while words:
             if words[0] in WORDS: words = words[1:]; continue
@@ -474,7 +502,7 @@ class Guard:
                 env[m[1]] = m[2]; words = words[1:]; continue
             name = os.path.basename(words[0])
             if name not in WRAP: break
-            watched |= name == "watch"
+            outside |= name not in ("command", "builtin", "exec", "time", "nohup")
             if name == "xargs": fed = next(iter(places.after(words[1:], "-I", "-J") or [x.partition("=")[2] or "{}" for x in words if x.startswith("--replace")]), None) or "last"
             rest, valued = words[1:], WRAP[name]
             # These drop the session's environment, and with it the profile's GitHub login.
@@ -494,11 +522,12 @@ class Guard:
                 rest = rest[skip(rest[0], valued):]
             if name in ("timeout", "gtimeout") and rest: rest = rest[1:]
             if name == "rtk" and rest[:1] == ["proxy"]: rest = rest[1:]
+            if name == "watch" and rest:
+                with self.aside(): return self.shell(" ".join(shlex.quote(x) for x in rest) if len(rest) > 1 else rest[0])
             words = rest
         if not words or words[0] in ("export", "declare", "typeset", "local", "readonly"):
             self.vars.update({k: v for k, eq, v in (x.partition("=") for x in words[1:]) if eq} if words else env)
         if not words: return
-        if watched and re.search(r"\s", words[0]): return self.shell(" ".join(words))
         own_action(words)
         if launch.migration(words, {**self.vars, **env}): raise Ask("changes a database's structure")
         if places.installs(words, self.cwd, self.vars): raise Ask("installs or removes Rani's files, the guard included")
@@ -514,16 +543,21 @@ class Guard:
             if (inplace or files and (name not in places.LAST or any(fed in x for x in places.operands(args)[-1:] + places.after(args, "-t", "--target-directory"))) or name in places.LAST and fed == "last" or name.lower() not in places.KNOWN) and places.mentioned(self.seen()): raise Ask("may change Claude's settings or Rani's files")
         code = base in CODE or base in ("tsx", "ts-node")
         if not code and name not in SHELLS: self.writes(places.given_to(name, args, self.at))
-        if name in ("cd", "pushd", "popd"): self.enter(name, args, after)
+        if name in ("cd", "pushd", "popd") and not outside: self.enter(name, args, after)
         if name in launch.RUNNERS and launch.RUNNERS[name] in args:
-            for w in commands(args[args.index(launch.RUNNERS[name]) + 1:], {"--with", "--python", "-p", "--project", "--directory", "--env-file", "--extra", "--group", "-n", "--name"}): self.command(w)
+            for w in commands(args[args.index(launch.RUNNERS[name]) + 1:], {"--with", "--python", "-p", "--project", "--directory", "--env-file", "--extra", "--group", "-n", "--name"}):
+                with self.aside(): self.command(w)
         elif name in ("fd", "fdfind"):
-            for x in ("-x", "-X", "--exec", "--exec-batch"):
-                if x in args:
-                    rest, where = args[args.index(x) + 1:], options(args[:args.index(x)], {"-e", "--extension", "-t", "--type", "-d", "--max-depth", "-E", "--exclude"})[1:] or ["."]
-                    self.command(rest if any("{}" in y for y in rest) else [*rest, "{}"])
-                    self.command([z for y in rest for z in (where if y == "{}" else [y])] + ([] if "{}" in rest else where))
-        elif name not in HANDLED or name in ("docker", "podman", "nerdctl") and {"run", "exec"} & set(args[:3]): self.launched(name, args)
+            for i, x in enumerate(args):
+                m = re.match(r"(?:-[a-zA-Z0-9]*?[xX]|--exec(?:-batch)?=?)(.*)", x, re.S)
+                if m:
+                    rest, before = [*([m[1]] if m[1] else []), *args[i + 1:]], args[:i]
+                    # Any word may be a folder to search: options can take a value the guard doesn't know.
+                    where = options(before, {"-e", "--extension", "-t", "--type", "-d", "--max-depth", "-E", "--exclude"}) + places.after(before, "--search-path", "--base-directory") + ["."]
+                    with self.aside(): self.command(rest if any("{}" in y for y in rest) else [*rest, "{}"])
+                    for w in where:
+                        with self.aside(): self.command([w if y == "{}" else y for y in rest] + ([] if "{}" in rest else [w]))
+        elif name not in HANDLED or name in ("docker", "podman", "nerdctl") and {"run", "exec"} & set(args): self.launched(name, args)
         if name == "cd" or name == "pushd":
             to = (options(args) or ["~"])[0]
             self.cwd = os.path.normpath(os.path.join(self.cwd, os.path.expanduser(to))) if self.cwd and not re.search(r"[$`*?]", to) and to != "-" else None
@@ -578,16 +612,21 @@ class Guard:
 
     def launched(self, name, args):
         """A program the guard doesn't know may run what it is given."""
+        with self.aside(): self.started(name, args)
+
+    def started(self, name, args):
         if name in launch.INSTALLERS: return
         if name == "script":
             for i, x in enumerate(args):
                 if re.fullmatch(r"-[a-z]*c", x) and args[i + 1:]: return self.shell(args[i + 1])
-            return self.command(options(args, {"-t", "-T"})[1:])
+            i = 0
+            while i < len(args) and args[i].startswith("-"): i += 2 if args[i] in ("-t", "-T") else 1
+            return self.command(args[i + 1:])
         for i, x in enumerate(args):
             if i and args[i - 1] in launch.PROSE: continue
             m = re.match(r"\s*(?:\w+=\S+\s+)*(\S+)\s", x)
             if m and os.path.basename(m[1]) in launch.OUTBOUND: self.shell(x)
-            elif os.path.basename(x) in launch.OUTBOUND and args[i + 1:]: self.command(args[i:]); break
+            elif os.path.basename(x) in launch.OUTBOUND and args[i + 1:]: self.command(args[i:])
 
     def claude(self, args):
         """Claude's own commands that change its settings, servers, plugins or login."""
@@ -760,9 +799,9 @@ class Guard:
         path = os.path.realpath(os.path.join(self.cwd, path))
         if not path.startswith(tree + os.sep) or not re.search(r"(?i)\.(?:png|jpe?g|gif|webp)$", path): return False
         try:
-            with open(path, "rb") as f: head = f.read(12)
+            with open(path, "rb") as f: data = f.read(20_000_001)
         except OSError: return False
-        return head.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF8")) or head[:4] == b"RIFF" and head[8:] == b"WEBP"
+        return len(data) <= 20_000_000 and picture(data)
 
     def api(self, name, args):
         if self.own_image(name, args): return

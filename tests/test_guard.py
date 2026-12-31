@@ -1,4 +1,4 @@
-import json, os, subprocess, sys, unittest
+import json, os, struct, subprocess, sys, unittest, zlib
 from test_template import Base, ROOT
 
 HOLD = r"""
@@ -185,6 +185,11 @@ APART = ["git log \\\n  --oneline \\\n  -5", 'docker run --rm \\\n  -v "$PWD":/w
          "gh pr list \\\n  --json title \\\n  --jq '.[].title'", "curl -s \\\n  https://a.example \\\n  -o x"]
 
 
+def png(extra=b""):
+    chunk = lambda kind, d: struct.pack(">I", len(d)) + kind + d + struct.pack(">I", zlib.crc32(kind + d))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(b"\0\0")) + chunk(b"IEND", b"") + extra
+
+
 class Hooked(Base):
     maxDiff = None
     """An installed guard, a repo with a worker's worktree, and ways to ask it."""
@@ -253,14 +258,17 @@ class Guard(Hooked):
         rel = "repo/.claude/worktrees/a/"
         for f in (rel + "a.png", rel + "sub/b.PNG", "luar.png"):
             p = self.put(f, "")
-            with open(p, "wb") as out: out.write(b"\x89PNG\r\n\x1a\nxxxx")
+            with open(p, "wb") as out: out.write(png())
+        jpg, gif, webp = b"\xff\xd8\xff\xe0\0\x04ab\xff\xda\0\x02xx\xff\xd9", b"GIF89a" + b"x" * 20 + b"\0;", b"RIFF" + struct.pack("<I", 12) + b"WEBPVP8 xxxx"
+        for f, d in (("a.jpg", jpg), ("a.gif", gif), ("a.webp", webp), ("tail.png", png(b"TOKEN=1")), ("head.png", b"\x89PNG\r\n\x1a\nTOKEN=1"), ("tail.jpg", jpg + b"TOKEN=1"), ("tail.gif", gif + b"TOKEN=1"), ("tail.webp", webp + b"TOKEN=1")):
+            with open(os.path.join(self.tree, f), "wb") as out: out.write(d)
         self.put(rel + "rahasia.png", "TOKEN=1"); self.put(rel + ".env", "TOKEN=1"); os.symlink(os.path.join(self.tmp, "luar.png"), os.path.join(self.tree, "tautan.png"))
         up = lambda path, where="projects/:fullpath/uploads", more="": f"glab api --method POST {where} --form 'file=@{path}'{more}"
-        for c in (up("a.png"), up(self.tree + "/sub/b.PNG"), "rtk proxy " + up("a.png"), up("a.png") + " | jq -r .markdown", f"cd '{self.tree}'; " + up("a.png"), "glab api -X POST projects/:id/uploads --form file=@a.png"):
+        for c in (up("a.png"), up("a.jpg"), up("a.gif"), up("a.webp"), up(self.tree + "/sub/b.PNG"), "rtk proxy " + up("a.png"), up("a.png") + " | jq -r .markdown", f"cd '{self.tree}'; " + up("a.png"), "glab api -X POST projects/:id/uploads --form file=@a.png"):
             self.assertIsNone(mine(c), c)
         for v in ("GIT_PAGER", "GIT_EDITOR", "GIT_TERMINAL_PROMPT", "GIT_OPTIONAL_LOCKS", "GIT_DIR", "GITLAB_HOST", "GITLAB_\\\nHOST", "HOME"): self.assertEqual(mine(f"{v}=x " + up("a.png")), "ask", v)
         self.assertIsNone(mine(up("a.png") + " \\\n  | jq -r .markdown"))
-        for c in (up(".env"), up("rahasia.png"), up("tautan.png"), up("../../../../luar.png"), up("tidak-ada.png"), up("$F"), up("*.png"), up("a.png", "projects/99/uploads"), up("a.png", "projects/:fullpath/issues"),
+        for c in (up("tail.png"), up("head.png"), up("tail.jpg"), up("tail.gif"), up("tail.webp"), up(".env"), up("rahasia.png"), up("tautan.png"), up("../../../../luar.png"), up("tidak-ada.png"), up("$F"), up("*.png"), up("a.png", "projects/99/uploads"), up("a.png", "projects/:fullpath/issues"),
                   up("a.png", more=" --hostname lain.test"), up("a.png", more=" -R x/y"), up("a.png", more=" --form 'file=@.env'"), "GITLAB_HOST=lain.test " + up("a.png"), "export GITLAB_HOST=lain.test; " + up("a.png"),
                   "cd ..; " + up(self.tree + "/a.png"), up("a.png") + "; glab mr create --fill", up("a.png").replace("glab", "gh")):
             self.assertEqual(mine(c), "ask", c)
@@ -278,7 +286,7 @@ class Guard(Hooked):
 
     def test_mcp(self):
         for tool, want in (("mcp__mattermost__mattermost_send_message", "ask"), ("mcp__github__create_pull_request", "ask"), ("mcp__plugin_x_linear__updateIssue", "ask"), ("mcp__gmail__reply", "ask"),
-                           ("mcp__mattermost__mattermost_get_post", None), ("mcp__github__list_issues", None), ("mcp__serena__replace_symbol_body", None)):
+                           ("mcp__mattermost__mattermost_get_post", None), ("mcp__github__list_issues", None), ("mcp__serena__replace_symbol_body", None), ("mcp__playwright__browser_click", "ask"), ("mcp__chrome-devtools__navigate_page", "ask")):
             self.assertEqual(self.ask(tool=tool), want, tool)
 
 

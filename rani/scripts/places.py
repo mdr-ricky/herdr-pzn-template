@@ -166,8 +166,10 @@ def given_to(name, args, at, script=False):
     if name in ("yq", "gzip", "bzip2", "xz", "zstd", "gunzip") and not any(IN_PLACE.match(x) for x in args) and (name == "yq" or any(re.match(r"-[A-Za-z0-9]*[clt]|--(?:stdout|list|test)", x) for x in args)): return []
     if name == "zip" and not any(re.match(r"-[A-Za-z]*m|--move", x) for x in args): args = operands(args)[:1]
     if name in ("7z", "7za", "7zz"):
-        if args[:1] and args[0] in ("l", "t"): return []
-        args = [x[2:] for x in args if re.match(r"-o.", x)] or ["./."] if args[:1] and args[0] in ("x", "e") else operands(args)[1:2]
+        verb, *names = operands(args) or [""]
+        if verb in ("l", "t"): return []
+        if verb in ("x", "e"): args = [x[2:] for x in args if re.match(r"-o.", x)] or ["./."]
+        else: args = names if "-sdel" in args else names[:1]
     out = []
     for x in args:
         if x.startswith("-"):

@@ -17,6 +17,17 @@ sometool 'git push origin main'
 sometool -- ssh me@host.example ls
 concurrently "npm test" "git push"
 watch 'git push'
+watch -n 5 "A=1 git push"
+python3 -c 'import requests; requests.post("https://a.example", headers={"Referer": "http://localhost/"})'
+python3 -c 'import requests; requests.post(u, headers={"Referer": "http://localhost/"})'
+python3 -c 'import requests; requests.post("http://localhost:1@a.example/x")'
+python3 -c 'import requests; requests.request("POST", "https://a.example")'
+python3 -c 'import requests; requests.post(data="http://localhost/", url="https://a.example")'
+alembic -c x.ini upgrade head
+npx prisma --schema x migrate deploy
+APP_ENV=test npx prisma migrate deploy
+NODE_ENV=test rails db:migrate
+python3 manage.py --settings x migrate
 parallel 'git push' ::: x
 tmux new-session -d 'git push origin main'
 uv run git push
@@ -90,6 +101,8 @@ python3 vars.py
 node server.js
 python3 -c 'import requests; print(requests.get("https://a.example").text)'
 python3 -c 'import requests; requests.post("http://localhost:3000/a", json={})'
+python3 -c 'import requests; requests.request("POST", "http://localhost:3000")'
+python3 -c 'import requests; requests.post(url="http://localhost:3000", data="https://a.example")'
 python3 -c 'import subprocess; subprocess.run(["git", "log"])'
 python3 -c 'd = {}; d.update(post=1); print("requests.post")'
 node -e 'fetch("https://a.example").then(r => r.text()).then(console.log)'
@@ -101,6 +114,11 @@ RAILS_ENV=test rails db:migrate
 python3 manage.py makemigrations
 python3 manage.py showmigrations
 alembic history
+alembic -c x.ini history
+rails db:migrate --help
+MIX_ENV=test mix ecto.migrate
+watch "ls -la"
+watch -n 1 git status
 flyway info
 man git push
 which git gh aws
