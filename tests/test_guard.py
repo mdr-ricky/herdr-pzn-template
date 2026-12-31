@@ -186,6 +186,7 @@ APART = ["git log \\\n  --oneline \\\n  -5", 'docker run --rm \\\n  -v "$PWD":/w
 
 
 class Hooked(Base):
+    maxDiff = None
     """An installed guard, a repo with a worker's worktree, and ways to ask it."""
     def setUp(self):
         super().setUp(); self.install()

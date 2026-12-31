@@ -99,7 +99,7 @@ def own_action(words):
         m = re.fullmatch(r"-[a-z]*m(.+)", x, re.I)
         if m or i and re.fullmatch(r"-[a-z]*m", words[i - 1], re.I): name = (m[1] if m else name).lower().split(".")[-1] + ".py"
         rest = words[i + 1:]
-        if name not in {f for f, _ in OWN} or {"-h", "--help"} & set(rest): continue
+        if name not in {f for f, _ in OWN} or wants_help(rest): continue
         for y in rest:
             if (name, y) in OWN: raise Ask(OWN[name, y])
         if name == "worker.py" and any(y.startswith("--o") for y in rest): raise Ask("starts a worker on a repo of another profile or identity")
@@ -251,6 +251,73 @@ def options(args, valued=()):
     return out
 
 
+def wants_help(args, *names):
+    """Whether a program only shows its help. A help flag right after another option may be that option's value, and after `--` it is only text."""
+    args = args[:args.index("--")] if "--" in args else args
+    return not any(x.startswith("--help=") for x in args) and any(x in (names or ("-h", "--help")) and (not i or not args[i - 1].startswith("-") or "=" in args[i - 1] or args[i - 1] in ("-h", "--help")) for i, x in enumerate(args))
+
+
+def parse(args, short, long, plain=("--include", "--paginate", "--silent", "--slurp", "--verbose", "--help", "--insecure")):
+    """Options as gh, glab and curl read them: (name, value) pairs with clusters like -iXDELETE taken apart, other words, and long options that aren't known.
+    `short`: letters that take a value. `long`: long options that take one; without any, long options are left alone."""
+    given, words, odd, rest = [], [], [], list(args)
+    while rest:
+        x = rest.pop(0)
+        if x == "--": words += rest; break
+        if x.startswith("--"):
+            name, eq, value = x.partition("=")
+            if name in long: given.append((name, value if eq else "".join(rest[:1]))); rest = rest if eq else rest[1:]
+            elif long and name not in plain: odd.append(name)
+        elif x.startswith("-") and x != "-":
+            for i, c in enumerate(x[1:], 2):
+                if c not in short: given.append(("-" + c, None)); continue
+                value = x[i:]
+                if not value and rest: value = rest.pop(0)
+                given.append(("-" + c, value.removeprefix("=") if long else value)); break
+        else: words.append(x)
+    return given, words, odd
+
+
+API_VALUED = {"--header", "--method", "--jq", "--template", "--field", "--raw-field", "--input", "--form", "--preview", "--cache", "--hostname", "--output", "--repo"}
+CURL_SHORT = "AbcCdDeEFhHKmoPQrtTuUwxXyYz"
+# Options that may stand before a cloud program's command, and take a value.
+CLOUD_VALUED = {"-n", "--namespace", "--context", "--profile", "--region", "--project", "-p", "--cwd", "--scope", "--kubeconfig", "--cluster", "--user", "--server", "-s", "--kube-context", "--app", "-a", "--remote", "-r", "--stage", "--config", "-c", "--log-level", "--output", "-o", "--query",
+                "--endpoint-url", "--color", "--ca-bundle", "--cli-read-timeout", "--cli-connect-timeout", "--cli-binary-format", "--account", "--configuration", "--format", "--verbosity", "--impersonate-service-account", "--billing-project", "--subscription", "--workdir", "--stack", "--request-timeout"}
+CLOUD_PLAIN = {"--debug", "--verbose", "-v", "-q", "--quiet", "--json", "--no-color", "--no-cli-pager", "--no-paginate", "--no-verify-ssl", "--no-sign-request", "--only-show-errors", "--insecure-skip-tls-verify", "--non-interactive", "--cli-auto-prompt", "--no-cli-auto-prompt"}
+BIG_READ = re.compile(r"(?:get|list|ls|describe|show|view|log|logs|head|wait|help|version|whoami|info|status|search|tail|top|explain|diff|validate|history|inspect|login|logout)(?:$|-)|(?:start|stop)-query$|start-live-tail$")
+GROUPS = re.compile(r"(?:alpha|beta|preview|compute|run|container|config|configure|auth|iam|sql|app|artifacts|logging|storage|dns|ai|ai-platform|kms|network|network-.*|org-policy|resource-manager|composer|dataproc|bigtable|spanner|filestore|memcache|redis|scheduler|monitoring|billing|source|deploy|eventarc|pubsub|workspace|.*[^s]s)$")
+NOT_GROUPS = {"access", "process", "compress", "ssh-keys-add"}
+CHANGE = re.compile(r"(?:push|deploy|apply|publish|reconcile)$")
+
+
+def cloud_reads(name, args):
+    """Whether a cloud command only reads or works here. Only the command's own words count, never the value of an option or a name given to it."""
+    if wants_help(args, "--help", "-h", "--version") and name != "aws" or args[-1:] in (["--help"], ["--version"]) and len(options(args)) < 3: return True
+    words, rest, started, odd = [], list(args), False, False
+    while rest:
+        x = rest.pop(0)
+        if not x.startswith("-"): words.append(x); continue
+        if words and name in ("az", "aws") and len(words) > 1: break  # their commands end at the first option after it
+        flag = x.partition("=")[0]
+        if flag in CLOUD_VALUED: rest = rest if "=" in x else rest[1:]
+        elif len(words) < 2 and "=" not in x and flag not in CLOUD_PLAIN: odd = not words or name in ("aws", "gcloud", "az")
+        if odd: return False
+    if name == "aws":
+        if words[1:2] in (["configure"],): words = words[1:]
+        return not args or bool(words[1:] and BIG_READ.match(words[1]))
+    if name == "az": return not args or bool(words[1:] and BIG_READ.match(words[-1]))
+    if name == "gcloud":
+        for i, x in enumerate(words):
+            if i and BIG_READ.match(x): return True
+            if not GROUPS.match(x) or x in NOT_GROUPS or i and x == "deploy": return False
+        return not args
+    if not words: return name not in ("vercel", "surge", "cap", "ansible-playbook")
+    verb, _, more = words[0].partition(":")
+    if not CLOUD_READ.match(words[0]) or name == "eas" and any(x.startswith("--auto-submit") for x in args): return False
+    if more and verb != "emulators" and not CLOUD_READ.match(more): return False
+    return not (verb in ("config", "auth") and words[1:] and CHANGE.match(words[1]))
+
+
 class Guard:
     def __init__(self, cwd, worker=None, strict=False): self.cwd, self.worker, self.strict, self.depth, self.whole, self.bare, self.known, self.simple, self.vars = cwd, worker, strict, 0, "", False, None, False, {}
 
@@ -379,10 +446,7 @@ class Guard:
         elif name in ("docker", "podman", "nerdctl"):
             if "push" in options(args) or "--push" in args or "login" in args[:1]: raise Ask("sends an image to a registry")
         elif name in CLOUD:
-            verbs = [x for x in options(args, {"-n", "--namespace", "--context", "--profile", "--region", "--project", "-p", "--cwd", "--scope"}) if re.match(r"[a-z]", x)]
-            if name in ("aws", "gcloud", "az"): ok = any(CLOUD_READ.match(v) for v in verbs[1:]) or not verbs
-            else: ok = bool(verbs and CLOUD_READ.match(verbs[0])) or not verbs and name not in ("vercel", "surge", "cap", "ansible-playbook")
-            if not ok and not {"--help", "--version", "-h"} & set(args): raise Ask(f"{name} can change a server or deploy")
+            if not cloud_reads(name, args): raise Ask(f"{name} can change a server or deploy")
         elif name in ("mail", "sendmail", "mutt", "msmtp", "telegram-send", "slack"): raise Ask("sends a message")
         elif name in ("cargo", "gem", "twine", "poetry", "uv", "flit", "hatch", "mvn", "gradle", "gradlew", "mvnw"):
             if {"publish", "upload", "deploy", "yank"} & set(options(args)) or name == "gem" and args[:1] == ["push"]: raise Ask("publishes a package")
@@ -453,9 +517,22 @@ class Guard:
                 words = shlex.split(alias)
                 if words[0] != sub: self.git([*(["-C", folder]), *words, *rest], env)
 
+    @staticmethod
+    def only_shows(args):
+        """`git push` with --help or --dry-run; git goes by the last of --dry-run and --no-dry-run."""
+        dry, rest = False, list(args)
+        while rest:
+            x = rest.pop(0)
+            if x == "--": break
+            if x in ("-o", "--push-option", "--repo", "--receive-pack", "--exec"): rest = rest[1:]
+            elif x in ("-h", "--help"): return True
+            elif x in ("-n", "--dry-run"): dry = True
+            elif x.startswith("--no-d"): dry = False
+        return dry and not any(x.startswith(("--rec", "--e")) or "::" in x for x in args)  # those run a program even then
+
     def push(self, folder, args, odd):
         """Only a plain push of the worker's own branch, from its own worktree, to origin."""
-        if "--help" in args or "-h" in args or "--dry-run" in args or "-n" in args: return
+        if self.only_shows(args) and not odd: return
         w = self.worker
         if not w: raise Ask("pushes to a git server")
         if self.bare or PUSH_VAR.search(self.plain()): raise Ask("pushes with other settings than this session's")
@@ -490,14 +567,26 @@ class Guard:
 
     def forge(self, name, args):
         words = options(args, {"-R", "--repo", "--hostname"})
-        who = self.account() if name == "gh" and words and words[0] not in ("help", "version", "completion", "config", "auth") and not {"--help", "-h", "--version"} & set(args) else None
+        who = self.account() if name == "gh" and words and words[0] not in ("help", "version", "completion", "config", "auth") and not wants_help(args, "--help", "-h", "--version") else None
         try: self.forge_rules(name, args)
         except Ask as e: raise Ask(f"{e}, as {who}" if who else str(e))
 
     def forge_rules(self, name, args):
         words = options(args, {"-R", "--repo", "--hostname", "-g", "--group"})
-        if not words or {"--help", "-h", "--version"} & set(args): return
+        if not words or wants_help(args, "--help", "-h", "--version"): return
         group, verb = words[0], words[1] if words[1:] else ""
+        # gh reads the word after an option it doesn't know yet as its value, so the command could be another one.
+        before = list(args)
+        while before and before[0] != group:
+            x = before.pop(0)
+            if x in ("-R", "--repo", "--hostname", "-g", "--group"): before = before[1:]
+            elif not x.startswith(("-R", "--repo=", "--hostname=", "--group=")): raise Ask(f"{name} has an option before its command that the guard doesn't know ({x.partition('=')[0]})")
+        if group != "api" and group not in FORGE_OK[name] and group not in ("co", "pv"):
+            before = before[1:]
+            while verb and before and before[0] != verb:
+                x = before.pop(0)
+                if x in ("-R", "--repo", "--hostname", "-g", "--group"): before = before[1:]
+                elif not x.startswith(("-R", "--repo=", "--hostname=", "--group=")): raise Ask(f"{name} {group} has an option before its command that the guard doesn't know ({x.partition('=')[0]})")
         if "$" in group + verb: raise Ask(f"the {name} command is only known when it runs")
         if group == "api": return self.api(name, args)
         if group == "auth":
@@ -525,13 +614,11 @@ class Guard:
 
     def api(self, name, args):
         if self.own_image(name, args): return
-        method, body, text = None, False, " ".join(args)
-        for i, x in enumerate(args):
-            m = re.fullmatch(r"(?:-X=?|--method=)(.+)", x)
-            if x in ("-X", "--method"): method = (args[i + 1:] or ["?"])[0]
-            elif m: method = m[1]
-            elif re.match(r"-[fF]|--(?:raw-)?field|--input|--form", x): body = True
-        if "graphql" in args:
+        given, words, odd = parse(args[args.index("api") + 1:], "HXqtfFp" if name == "gh" else "HXfFR", API_VALUED)
+        if odd: raise Ask(f"{name} api has an option the guard doesn't know ({odd[0]})")
+        method, text = next((v for k, v in reversed(given) if k in ("-X", "--method")), None), " ".join(args)
+        body = any(k in ("-f", "-F", "--field", "--raw-field", "--input", "--form") for k, _ in given)
+        if words[:1] == ["graphql"]:
             if re.search(r"\bmutation\b", text) or "--input" in text or re.search(r"query=[@$]", text): raise Ask(f"{name} api graphql can change data")
         elif (method or ("POST" if body else "GET")).upper() != "GET": raise Ask(f"{name} api changes data on the server")
 
@@ -539,6 +626,7 @@ class Guard:
         words = options(args, {"--filter", "-F", "--prefix", "-C", "--cwd", "-w", "--workspace", "--tag", "--registry"})
         if name == "yarn" and words[:1] == ["npm"]: words = words[1:]
         if not words: return
+        if words[1:] and args[0].startswith("-") and args[0] not in ("--silent", "-s", "--workspace", "-w") and args.index(words[0]) and args[args.index(words[0]) - 1].startswith("-"): self.package(name, words[1:])  # that word may be an option's value
         if words[0] in ("publish", "unpublish", "deprecate", "dist-tag", "owner", "access", "token", "login", "adduser"): raise Ask(f"{name} {words[0]} changes the package registry")
         if words[0] in ("exec", "dlx", "x"): return self.command(words[1:])
         script = words[1] if words[0] in ("run", "run-script") and words[1:] else words[0]
@@ -551,25 +639,43 @@ class Guard:
 
     def mattermost(self, args):
         words = options(args, {"-u", "--url", "-t", "--token", "-p", "--provider", "--team-id", "--channels-config", "--env", "--profile"})
+        if words[1:] and args.index(words[0]) and args[args.index(words[0]) - 1] not in ("--json",) and args[args.index(words[0]) - 1].startswith("-"): self.mattermost(words[1:])  # that word may be an option's value
         if words and words[0] in ("send", "reply", "edit", "react", "action", "enable", "tui", "ui", "server") or words[:1] == ["cron"] and words[1:2] != ["list"]:
-            if not {"--help", "-h"} & set(args): raise Ask(f"mattermost {words[0]} can send a message")
+            if not wants_help(args): raise Ask(f"mattermost {words[0]} can send a message")
 
     def web(self, name, args):
-        urls = [x for x in options(args, {"-H", "--header", "-o", "--output", "-w", "--write-out", "-A", "-u", "--user", "-m", "--max-time", "-b", "-c", "-e", "-x", "--connect-timeout", "--retry", "-X", "--request", "-d", "--data", "--data-raw", "--data-binary", "--data-urlencode", "--json", "-F", "--form", "--form-string", "-T", "--upload-file", "--cacert", "-O" if name == "wget" else "--"})]
-        method, sends = "", False
+        urls = [x for x in options(args, {"-H", "--header", "-o", "--output", "-w", "--write-out", "-A", "-u", "--user", "-m", "--max-time", "-b", "-c", "-e", "-x", "--connect-timeout", "--retry", "-X", "--request", "-d", "--data", "--data-raw", "--data-binary", "--data-urlencode", "--json", "-F", "--form", "--form-string", "-T", "--upload-file", "--cacert", "--proxy", "--preproxy", "--resolve", "--connect-to", "--socks4", "--socks4a", "--socks5", "--socks5-hostname", "-O" if name == "wget" else "--"})]
+        urls += [x[6:] for x in args if x.startswith("--url=")]
+        method, sends, body = "", False, False
         for i, x in enumerate(args):
             m = re.fullmatch(r"(?:-[a-zA-Z]*X|--request=|--method=)([A-Za-z]+)", x)
             if m: method = m[1]
             elif x in ("-X", "--request", "--method"): method = (args[i + 1:] or ["?"])[0]
             elif re.match(r"--(?:data|json|form|upload-file|post|body)", x) or name == "curl" and re.match(r"-[a-zA-Z]*[dFT]", x) and not x.startswith("--"): sends = True
             elif x in ("-K", "--config"): raise Ask("curl reads its options from a file")
+        if name == "curl":
+            given, _, _ = parse(args, CURL_SHORT, ())
+            if any(k == "-K" for k, _ in given): raise Ask("curl reads its options from a file")
+            # curl takes the start of a long option for the whole one.
+            long = [x.split("=")[0] for x in args if re.match(r"--\w{2}", x)]
+            body = any(k in ("-d", "-F", "-T") for k, _ in given) or any(o.startswith(x) or x.startswith("--data") for x in long for o in ("--data", "--json", "--form", "--upload-file"))
+            if ("-G", None) in given or "--get" in args:
+                files = [v for k, v in given if k == "-d"] + [v for o in ("--data", "--data-binary", "--data-ascii", "--data-urlencode", "--json") for v in places.after(args, o)]
+                body = any(re.match(r"[\w.\[\]-]*@", v or "") for v in files)
+        elif name == "wget": body = any(re.match(r"--(?:post-|body-)", x) for x in args)
         if name in ("http", "https", "xh"):
             if urls and re.fullmatch(r"[A-Za-z]+", urls[0]) and urls[1:]: method, urls = urls[0], urls[1:]
-            sends = any(re.search(r"^[\w-]+:?=", x) for x in urls[1:]); urls = urls[:1]
+            sends = any(re.search(r"^[\w-]+:?=", x) for x in urls[1:]); body = any(re.search(r"^[\w-]+(?::=|=(?!=)|@)", x) for x in urls[1:]); urls = urls[:1]
         if method.upper() in ("GET", "HEAD", "OPTIONS"): sends = False
         elif method: sends = True
         elif "-G" in args or "--get" in args: sends = False
-        if sends and not (urls and all(LOCAL.match(u) and "@" not in u for u in urls)): raise Ask("sends data to a server")
+        if not (sends or body): return
+        # Another machine can sit between here and a local address.
+        via = [v for o in ("--proxy", "--preproxy", "--socks4", "--socks4a", "--socks5", "--socks5-hostname") for v in places.after(args, o)] + [v.rsplit(":", 1)[-1] if o == "--resolve" else ":".join(v.split(":")[2:]) for o in ("--resolve", "--connect-to") for v in places.after(args, o)]
+        if name == "curl": via += [v for k, v in given if k == "-x"]
+        if name in ("http", "https", "xh"): via += [v.split(":", 1)[-1] for v in places.after(args, "--proxy")]
+        if any(v and not LOCAL.match(v) for v in via) or re.search(r"(?i)\b(?:https?|all)_proxy=[^\s;]", self.plain()): raise Ask("sends data through another computer")
+        if not (urls and all(LOCAL.match(u) and "@" not in u for u in urls)): raise Ask("sends data to a server")
 
 
 def mcp(tool, local=()):
