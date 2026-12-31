@@ -49,11 +49,14 @@ def skip(option, valued):
     return 1
 
 
+# Settings that send gh, git or glab to another account or place. Looked for in the whole command with its quotes taken out,
+# so it makes no difference how they are set (prefix, export, unset, env -u), in which order, or how deep.
 GH_VAR = re.compile(r"(?:GH|GITHUB)_[A-Z_]*(?:TOKEN|CONFIG_DIR|HOST)")
+PUSH_VAR = re.compile(r"(?i)(?:GH|GITHUB|GITLAB|GLAB)_[A-Z]\w*|GIT_(?!(?:PAGER|EDITOR|TERMINAL_PROMPT|OPTIONAL_LOCKS)\b)[A-Z]\w*|\b(?:HOME|XDG_CONFIG_HOME)=|\b(?:unset|-u)\s*(?:HOME|XDG_CONFIG_HOME)\b")
 
 
 def env_words(rest):
-    """What `env` runs, as (words, whether gh's settings are dropped, folder it changes to). An option it doesn't know is asked about."""
+    """What `env` runs, as (words, whether it starts from an empty environment, folder it changes to). An option it doesn't know is asked about."""
     bare, folder = False, None
     while rest and rest[0].startswith("-"):
         x, rest = rest[0], rest[1:]
@@ -69,7 +72,6 @@ def env_words(rest):
         elif name in ("--null", "--debug", "--help", "--version", "--block-signal", "--default-signal", "--ignore-signal", "--list-signal-handling"): continue
         else: raise Ask(f"env has an option the guard doesn't know ({name})")
         if not eq: value, rest = "".join(rest[:1]), rest[1:]
-        if option == "u" and GH_VAR.fullmatch(value): bare = True
         if option == "C":
             if not value or re.search(r"[$`*?]", value): raise Ask("env changes to a folder the guard can't read")
             folder = os.path.join(folder or "", os.path.expanduser(value))
@@ -164,6 +166,8 @@ def options(args, valued=()):
 class Guard:
     def __init__(self, cwd, worker=None, strict=False): self.cwd, self.worker, self.strict, self.depth, self.whole, self.bare, self.known = cwd, worker, strict, 0, "", False, None
 
+    def plain(self): return re.sub(r"""["'\\]|\\\n""", "", self.whole)
+
     def unsure(self, why):
         """Claude's own permission check still judges what passes here; agents without one stay strict."""
         if self.strict or OUTWARD.search(self.whole): raise Ask(why)
@@ -196,7 +200,6 @@ class Guard:
             if words[0] in WORDS: words = words[1:]; continue
             m = re.match(r"([A-Za-z_]\w*)\+?=(.*)", words[0], re.S)
             if m:
-                if GH_VAR.fullmatch(m[1]): self.bare = True
                 env[m[1]] = m[2]; words = words[1:]; continue
             name = os.path.basename(words[0])
             if name not in WRAP: break
@@ -206,7 +209,7 @@ class Guard:
             if name == "env":
                 rest, bare, folder = env_words(rest); self.bare |= bare
                 if folder:  # only for this one command
-                    before, self.cwd = self.cwd, os.path.normpath(os.path.join(self.cwd or "/", folder)) if self.cwd or os.path.isabs(folder) else None
+                    before, self.cwd = self.cwd, os.path.realpath(os.path.join(self.cwd or "/", folder)) if self.cwd or os.path.isabs(folder) else None  # chdir follows links before "..", unlike cd
                     try: return self.command([*(f"{k}={v}" for k, v in env.items()), *rest], piped, bodies, text)
                     finally: self.cwd = before
             if name == "command" and rest[:1] and rest[0] in ("-v", "-V"): return
@@ -221,7 +224,6 @@ class Guard:
         if not words: return
         own_action(words)
         name, args = os.path.basename(words[0]), words[1:]
-        if name in ("export", "unset", "declare", "typeset", "readonly", "local", "read") and any(GH_VAR.match(x) for x in args): self.bare = True
         if "$" in words[0]: return self.unsure("the program's name is only known when it runs")
         base = re.sub(r"[\d.]+$", "", name)
         if name == "cd" or name == "pushd":
@@ -296,7 +298,7 @@ class Guard:
         folder, odd = self.cwd, [k for k in env if k.startswith("GIT_") and k not in ("GIT_PAGER", "GIT_EDITOR", "GIT_TERMINAL_PROMPT", "GIT_OPTIONAL_LOCKS")]
         while args and args[0].startswith("-"):
             x = args[0]
-            if x == "-C" and args[1:]: folder = os.path.normpath(os.path.join(folder, os.path.expanduser(args[1]))) if folder and "$" not in args[1] else None; args = args[2:]; continue
+            if x == "-C" and args[1:]: folder = os.path.realpath(os.path.join(folder, os.path.expanduser(args[1]))) if folder and "$" not in args[1] else None; args = args[2:]; continue
             if x == "-c" or x.startswith(("--git-dir", "--work-tree", "--namespace", "--exec-path=", "--config-env")): odd.append(args[1] if x == "-c" and args[1:] else x)
             args = args[2 if x in ("-c", "--git-dir", "--work-tree", "--namespace", "--config-env") else 1:]
         if not args: return
@@ -320,7 +322,7 @@ class Guard:
         if "--help" in args or "-h" in args or "--dry-run" in args or "-n" in args: return
         w = self.worker
         if not w: raise Ask("pushes to a git server")
-        if self.bare: raise Ask("pushes without this session's settings")
+        if self.bare or PUSH_VAR.search(self.plain()): raise Ask("pushes with other settings than this session's")
         if folder and re.match(r"https?://", git_out(folder, "remote", "get-url", "--push", "origin")): self.account()  # git may borrow gh's login
         branch, tree = w["branch"], os.path.realpath(w["worktree"])
         if odd or not folder or os.path.realpath(git_out(folder, "rev-parse", "--show-toplevel") or "/") != tree: raise Ask("pushes from outside this worker's worktree")
@@ -341,7 +343,7 @@ class Guard:
         import accounts, core
         want, env = core.CFG["account"]["github"], core.gh_env()
         if not want: return None
-        if re.search(r"\b(?:GH|GITHUB)_[A-Z_]*(?:TOKEN|CONFIG_DIR|HOST)\b", self.whole): raise Ask(f"chooses its own GitHub login instead of {want}")
+        if GH_VAR.search(self.plain()): raise Ask(f"chooses its own GitHub login instead of {want}")
         if self.bare: raise Ask(f"runs without this session's settings, so gh may not use {want}")
         if self.known: return want
         if any(os.environ.get(k, "") != v for k, v in env.items()): raise Ask(f"this session does not use the profile's GitHub login ({want}); it was started before that was set")
@@ -373,7 +375,7 @@ class Guard:
         """One picture from the worker's own worktree, uploaded to its own GitLab project. It shows up nowhere until an MR or comment links it."""
         w, form = self.worker, [x for x in args if x.startswith("file=@")]
         rest = [x for x in args if x not in form]
-        if name != "glab" or not w or self.bare or not self.cwd or len(form) != 1 or re.search(r"(?i)\b(?:GITLAB|GLAB|GIT)_\w+=", self.whole): return False
+        if name != "glab" or not w or self.bare or not self.cwd or len(form) != 1 or PUSH_VAR.search(self.plain()): return False
         if sorted(rest) not in (sorted(["api", flag, "POST", f"projects/{id}/uploads", "--form"]) for flag in ("--method", "-X") for id in (":fullpath", ":id")): return False
         if rest[rest.index("POST") - 1] not in ("--method", "-X") or args[args.index(form[0]) - 1] != "--form": return False
         tree, path = os.path.realpath(w["worktree"]), form[0][6:]
