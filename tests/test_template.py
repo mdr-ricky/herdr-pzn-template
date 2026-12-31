@@ -67,6 +67,24 @@ class Install(Base):
         self.assertEqual(self.get("herdr app/mods/sheet-side/main.js"), shipped)
         self.assertTrue(os.path.exists(os.path.join(self.rani, "config.json")))
 
+    def test_status_line_backups_and_warning(self):
+        backups = lambda: [json.loads(self.get("claude", f)) for f in sorted(os.listdir(os.path.join(self.tmp, "claude"))) if ".bak-rani" in f]
+        first = json.loads(self.get("claude/settings.json"))
+        self.install("--statusline"); self.install("--uninstall"); self.install("--statusline"); self.assertEqual(len(backups()), 3); self.assertEqual(backups()[0], first)
+        now = json.loads(self.get("claude/settings.json")); now["statusLine"]["command"] += " # mine"; self.put("claude/settings.json", json.dumps(now))
+        self.assertIn("WARNING: the status line", self.install("--uninstall")); self.assertEqual(json.loads(self.get("claude/settings.json")), now)
+
+    def test_folders_are_private(self):
+        self.install(); mode = lambda *p: os.stat(os.path.join(self.rani, *p)).st_mode & 0o777
+        self.assertEqual((mode(), mode("data")), (0o700, 0o700))
+        os.chmod(self.rani, 0o755); os.chmod(os.path.join(self.rani, "data"), 0o755); self.install(); self.assertEqual((mode(), mode("data")), (0o700, 0o700))
+
+    def test_text_that_looks_like_an_option(self):
+        self.install(); self.rani_py("tracker", "add", "x", "X")
+        self.assertIn("i1", self.rani_py("inbox", "capture", "--note-only", "--", "-h")); self.assertIn('"title": "-h"', self.rani_py("inbox", "show", "--", "i1"))
+        for script, args in (("inbox", ["send", "--choice", "--", "i1", "-h"]), ("tracker", ["send", "--", "x", "--help"])):
+            out = self.rani_py(script, *args, ok=False); self.assertNotIn("usage:", out)  # it got as far as Herdr, which isn't there
+
     def test_demo_only_touches_its_own_rows(self):
         self.install(); self.rani_py("inbox", "add", "punyaku"); self.rani_py("tracker", "add", "asli", "Asli")
         before = [json.loads(self.get(f"rani ku/data/{n}.json")) for n in ("inbox", "tracker")]

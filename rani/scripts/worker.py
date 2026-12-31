@@ -107,6 +107,7 @@ def begin(a):
 
     base = a.base or git(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").stdout.strip().removeprefix("origin/") \
         or git(repo, "branch", "--show-current").stdout.strip()
+    if base.startswith("-"): raise SystemExit("--base must be a branch name, not an option")
     fetched = git(repo, "fetch", "--quiet", "origin", base, timeout=40).returncode == 0
     ref = "origin/" + base if git(repo, "rev-parse", "--verify", "--quiet", "origin/" + base).returncode == 0 else base
     branch, tree = "feature/" + a.id, os.path.join(repo, ".claude", "worktrees", a.id)

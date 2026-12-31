@@ -244,10 +244,20 @@ class Two(Profiles):
         has = lambda root, s: os.path.isdir(root + "/data/usage") and any(s in f for f in os.listdir(root + "/data/usage"))
         status(sid); self.assertTrue(has(self.work, sid)); self.assertFalse(has(self.rani, sid))
         self.put(self.dir("work") + "/.claude.json", json.dumps({"oauthAccount": {"emailAddress": "other@example.com"}})); status("s-dir", folder=self.dir("work")); self.assertTrue(has(self.work, "s-dir"))
-        status("s-home", folder=self.dir("home")); self.assertTrue(has(self.rani, "s-home")); status("s-cwd", cwd=self.work); self.assertTrue(has(self.work, "s-cwd")); status("s-any"); self.assertTrue(has(self.rani, "s-any")); self.env.pop("CLAUDE_CONFIG_DIR", None)
+        status("s-home", folder=self.dir("home")); self.assertTrue(has(self.rani, "s-home")); self.env.pop("CLAUDE_CONFIG_DIR", None)
+        for s, k in (("s-cwd", {"cwd": self.work}), ("s-any", {}), ("s-other", {"folder": self.dir("tss")})):  # a Claude folder that no profile uses
+            status(s, **k); self.assertFalse(has(self.work, s) or has(self.rani, s), s)
         for f in os.listdir(self.work + "/data/usage"):
             if "s-dir" not in f: os.remove(self.work + "/data/usage/" + f)
         self.in_(self.work, "snapshot"); self.assertIsNone(self.data(self.work, "snapshot")["limits"])  # quota of another account
+
+    def test_usage_in_a_shared_claude_folder_goes_by_folder(self):
+        for root in (self.rani, self.work):
+            cfg = json.loads(self.get(root, "config.json")); cfg.setdefault("account", {})["claude_dir"] = ""; self.put(root + "/config.json", json.dumps(cfg))
+        self.env.pop("CLAUDE_CONFIG_DIR", None)
+        for s, cwd in (("s-work", self.work), ("s-any", "/")): self.rani_py("usage", stdin=json.dumps({"session_id": s, "cwd": cwd}))
+        has = lambda root, s: any(s in f for f in os.listdir(root + "/data/usage"))
+        self.assertTrue(has(self.work, "s-work") and has(self.rani, "s-any"))
 
     def test_set_space_and_switch(self):
         self.rani_py("start"); self.rani_py("profile", "set", "home", "--space", "site.example"); self.assertEqual(json.loads(self.get("spaces.json"))[0]["name"], "site.example")

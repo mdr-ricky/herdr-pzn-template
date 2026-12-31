@@ -174,11 +174,13 @@ def statusline(rani, state, on):
         cfg["statusLine"] = new
         state["statusline"] = {"before": now, "set": new}
     else:
-        if not ours or now != ours["set"]: return
+        if not ours or now != ours["set"]:
+            if os.path.join(rani, "scripts", "usage.py") in str((now or {}).get("command")): print(f"WARNING: the status line in {path} was changed since the install and still runs {rani}/scripts/usage.py, which is now gone. Change statusLine there yourself.")
+            return
         if ours["before"]: cfg["statusLine"] = ours["before"]
         else: cfg.pop("statusLine", None)
         state.pop("statusline")
-    if os.path.exists(path): shutil.copy2(path, path + ".bak-rani")
+    if os.path.exists(path): shutil.copy2(path, f"{path}.bak-rani-{datetime.datetime.now():%Y%m%d-%H%M%S-%f}")  # a new one each time, so the first one stays
     save(path, dump(cfg))
     print("Claude Code status line", "installed (the old one still shows)" if on else "restored")
 
@@ -246,6 +248,9 @@ def main():
 
     path = os.path.join(rani, "config.json")
     os.makedirs(os.path.join(rani, "data"), exist_ok=True)
+    for r in folders(rani):  # only for this user: messages, reports, account names
+        for d in (r, os.path.join(r, "data")):
+            if os.path.isdir(d): os.chmod(d, 0o700)
     held = open(os.path.join(rani, "data", ".config.json.lock"), "w"); fcntl.flock(held, fcntl.LOCK_EX)  # the scripts' own lock: a coordinator may be running
     cfg = load(path, None)
     if cfg is None:

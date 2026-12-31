@@ -109,6 +109,7 @@ def add(a):
                "main": core.MAIN, "space": space, "coordinator": tab}
         put(os.path.join(root, "config.json"), json.dumps(cfg, ensure_ascii=False, indent=2))
         os.makedirs(os.path.join(root, "data"), exist_ok=True)
+        for d in (root, os.path.join(root, "data")): os.chmod(d, 0o700)  # only for this user: messages, reports, account names
         save_list([*rows, {"id": id, "name": name, "root": root}])
     print(f"Profile {name} is ready: {tilde(root)}, space {space}, coordinator {tab}")
     sys.stdout.flush()

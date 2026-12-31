@@ -34,6 +34,9 @@ class Agents(Base):
         self.assertIn("SendMessage", t["task"]); self.assertIn("cek {repo}", t["task"]); self.assertIn("git push -u origin feature/a", t["task"]); self.assertNotIn("{boss}", t["task"])
         self.rani_py("tracker", "progress", "a", "x", "--report", "beres"); self.assertFalse(os.path.exists(os.path.join(self.tmp, "sent.txt")))
 
+    def test_base_is_not_an_option(self):
+        self.assertIn("must be a branch name", self.start("a", "--base=--upload-pack=touch x", ok=False)); self.assertFalse(os.path.exists(os.path.join(self.repo, ".claude")))
+
     def test_light_mode_skips_mcp_servers(self):
         self.rani_py("laptop", "set", "programmer-gaji-umr")
         self.start("a"); self.assertEqual(self.tab()["argv"][-1], "--strict-mcp-config")

@@ -5,7 +5,7 @@ import core
 
 
 def owner(d):
-    """The folder of the profile this session belongs to. Profiles can share one settings.json, so this script may run for any of them."""
+    """The folder of the profile this session belongs to, or None for a Claude folder that no profile uses. Profiles can share one settings.json, so this script may run for any of them."""
     every, sid = core.everyone(), d.get("session_id")
     if len(every) < 2: return core.ROOT
     for p, _ in every:
@@ -14,7 +14,8 @@ def owner(d):
         if any(sid in ((i.get("worker") or {}).get("session"), *(i.get("worker") or {}).get("past", [])) for i in items): return p["root"]
     real = lambda x: os.path.realpath(os.path.expanduser(x))
     here = real(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude")
-    mine = [(p, cfg) for p, cfg in every if real(cfg["account"]["claude_dir"] or "~/.claude") == here] or every
+    mine = [(p, cfg) for p, cfg in every if real(cfg["account"]["claude_dir"] or "~/.claude") == here]
+    if not mine: return None
     if len(mine) == 1: return mine[0][0]["root"]
     cwd = real((d.get("workspace") or {}).get("current_dir") or d.get("cwd") or "/") + os.sep
     return next((p["root"] for p, cfg in mine if any(cwd.startswith(real(x) + os.sep) for x in (p["root"], *cfg["repo_roots"]))), mine[0][0]["root"])
@@ -32,6 +33,7 @@ def record(d):
     sid = d.get("session_id") or ""
     if not re.fullmatch(r"[\w-]+", sid): return
     root = owner(d)
+    if not root: return
     folder, day = core.path("usage", root), datetime.date.today().isoformat()
     os.makedirs(folder, exist_ok=True)
     name, cost = os.path.join("usage", f"{day}_{sid}.json"), (d.get("cost") or {}).get("total_cost_usd") or 0

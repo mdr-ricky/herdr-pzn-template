@@ -102,7 +102,7 @@ def tell_name():
     """CLAUDE.md imports this file, so a new session knows its name and the user's."""
     partner = "" if CFG["boss"] == NO_NAME else f" Your partner's name is {CFG['boss']}."
     where = f" You coordinate the profile {CFG['profile']['name']}; other profiles have their own coordinator, folder and data." if CFG["profile"] else ""
-    os.makedirs(DATA, exist_ok=True)
+    os.makedirs(DATA, mode=0o700, exist_ok=True)
     with open(path("name.md"), "w", encoding="utf-8") as f: f.write(f"Your name is {CFG['name']} (session `{CFG['coordinator']}`).{partner}{where}\n")
 
 
@@ -124,7 +124,7 @@ def read(name, default, root=ROOT):
 
 def write(name, value, root=ROOT):
     folder = os.path.join(root, "data")
-    os.makedirs(folder, exist_ok=True)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=folder, prefix=".tmp-")
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(value, f, ensure_ascii=False, indent=1)
@@ -143,7 +143,7 @@ def edit(name, default):
 @contextlib.contextmanager
 def lock(name, wait=True, root=ROOT):
     """One holder per name and folder across processes. Yields False when it is taken and wait is off."""
-    os.makedirs(os.path.join(root, "data"), exist_ok=True)
+    os.makedirs(os.path.join(root, "data"), mode=0o700, exist_ok=True)
     with open(path("." + name + ".lock", root), "w") as f:
         try: fcntl.flock(f, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
         except BlockingIOError: yield False
